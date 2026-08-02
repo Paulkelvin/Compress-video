@@ -49,6 +49,7 @@ export function DropZone({ onFiles, compact = false, disabled = false }: DropZon
         type="file"
         accept="video/*,.mkv,.mov,.m4v,.3gp,.ts"
         multiple
+        aria-label="Choose videos to compress"
         className="sr-only"
         disabled={disabled}
         onChange={(event) => {

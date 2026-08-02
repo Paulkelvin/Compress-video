@@ -34,7 +34,7 @@ export function ResultPanel({ job, onCompressMore, targetSizeMB }: ResultPanelPr
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <p className="truncate text-sm text-[var(--foreground-muted)]">{job.file.name}</p>
-          <p className="mt-1 text-xl font-semibold">
+          <p data-testid="result-summary" className="mt-1 text-xl font-semibold">
             {reductionLabel(job.file.size, result.sizeBytes)}
           </p>
         </div>

@@ -30,6 +30,12 @@ export function calcTargetBitrateKbps(
   };
 }
 
+/** The average bitrate the source file actually uses, in kbps. */
+export function sourceTotalKbps(sizeBytes: number, durationSec: number): number {
+  if (durationSec <= 0 || sizeBytes <= 0) return 0;
+  return (sizeBytes * 8) / durationSec / 1000;
+}
+
 /** Predicted output size in bytes for a given video+audio bitrate plan. */
 export function estimateSizeBytes(
   videoKbps: number,

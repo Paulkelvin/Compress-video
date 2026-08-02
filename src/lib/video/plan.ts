@@ -1,9 +1,11 @@
 import {
   DEFAULT_AUDIO_KBPS,
   REDUCED_AUDIO_KBPS,
+  MIN_VIDEO_KBPS,
   calcTargetBitrateKbps,
   estimateSizeBytes,
   estimateVideoKbpsForCrf,
+  sourceTotalKbps,
 } from "./bitrate";
 import { getPresetById } from "./presets";
 import { isAudioCopyCompatible } from "./probe";
@@ -32,6 +34,10 @@ export interface ResolvedPlan {
   effectiveDurationSec: number;
   outputFileName: string;
   estimatedSizeBytes: number;
+  /** The size limit being aimed at, when there is one. */
+  targetSizeBytes: number | null;
+  /** True when the source already fits the chosen destination. */
+  alreadyFitsTarget: boolean;
   possible: boolean;
   impossibleReason: string | null;
 }
@@ -99,6 +105,20 @@ export function resolvePlan(meta: VideoMeta, settings: CompressionSettings): Res
   let possible = true;
   let impossibleReason: string | null = null;
   let resolutionCap: CompressionSettings["resolution"] | undefined;
+  let targetSizeBytes: number | null = null;
+
+  /**
+   * Solving purely for a target size will happily pick a *higher* bitrate than
+   * the source when the file is already small — a 900 KB clip sent to a 16 MB
+   * destination would be re-encoded up to 16 MB. Nobody wants a compressor
+   * that makes files bigger, so the source's own bitrate is the ceiling.
+   */
+  const sourceKbps = sourceTotalKbps(meta.sizeBytes, meta.durationSec);
+  const capToSource = (kbps: number): number => {
+    if (sourceKbps <= 0) return kbps;
+    const sourceVideoKbps = Math.max(sourceKbps - audioKbpsForSizing, MIN_VIDEO_KBPS);
+    return Math.min(kbps, Math.floor(sourceVideoKbps));
+  };
 
   if (settings.mode === "quality") {
     crf = settings.advancedEnabled ? settings.advanced.crf : QUALITY_CRF_MAP[settings.quality];
@@ -115,7 +135,8 @@ export function resolvePlan(meta: VideoMeta, settings: CompressionSettings): Res
         effectiveDurationSec,
         audioKbpsForSizing,
       );
-      videoKbps = Math.max(bitratePlan.videoKbps, 0);
+      videoKbps = capToSource(Math.max(bitratePlan.videoKbps, 0));
+      targetSizeBytes = targetSizeMB * 1024 * 1024;
       useTwoPass = true;
       possible = bitratePlan.possible;
       if (!possible) {
@@ -137,7 +158,8 @@ export function resolvePlan(meta: VideoMeta, settings: CompressionSettings): Res
           effectiveDurationSec,
           audioKbpsForSizing,
         );
-        videoKbps = Math.max(bitratePlan.videoKbps, 0);
+        videoKbps = capToSource(Math.max(bitratePlan.videoKbps, 0));
+        targetSizeBytes = (preset.targetSizeMB ?? 0) * 1024 * 1024;
         useTwoPass = true;
         possible = bitratePlan.possible;
         if (!possible) {
@@ -145,7 +167,7 @@ export function resolvePlan(meta: VideoMeta, settings: CompressionSettings): Res
         }
       }
     } else {
-      videoKbps = preset.videoKbps ?? 4000;
+      videoKbps = capToSource(preset.videoKbps ?? 4000);
       resolutionCap = preset.resolutionCap;
     }
   }
@@ -186,6 +208,8 @@ export function resolvePlan(meta: VideoMeta, settings: CompressionSettings): Res
     effectiveDurationSec,
     outputFileName,
     estimatedSizeBytes,
+    targetSizeBytes,
+    alreadyFitsTarget: targetSizeBytes != null && meta.sizeBytes <= targetSizeBytes,
     possible,
     impossibleReason,
   };

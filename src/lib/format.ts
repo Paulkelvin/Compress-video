@@ -33,8 +33,17 @@ export function formatPercent(fraction: number): string {
   return `${pct}%`;
 }
 
+/**
+ * Re-encoding an already-efficient file can leave it the same size or larger.
+ * Saying "-140% smaller" in that case is worse than saying nothing, so growth
+ * and negligible change get their own wording.
+ */
 export function reductionLabel(originalBytes: number, newBytes: number): string {
   if (originalBytes <= 0) return "";
+  const sizes = `${formatBytes(originalBytes)} → ${formatBytes(newBytes)}`;
   const pct = Math.round((1 - newBytes / originalBytes) * 100);
-  return `${formatBytes(originalBytes)} → ${formatBytes(newBytes)} (${pct}% smaller)`;
+
+  if (pct >= 1) return `${sizes} (${pct}% smaller)`;
+  if (pct <= -1) return `${sizes} (${Math.abs(pct)}% bigger)`;
+  return `${sizes} (about the same)`;
 }

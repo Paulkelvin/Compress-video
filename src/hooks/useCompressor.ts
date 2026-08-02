@@ -128,10 +128,30 @@ export function useCompressor() {
     [getEngine, trackUrl, updateJob],
   );
 
+  /**
+   * Compresses every ready job, or just the ones named in `onlyJobIds` —
+   * "squeeze it further" re-runs a single video and must not disturb results
+   * already produced for the rest of the batch.
+   */
   const compressAll = useCallback(
-    async (settings: CompressionSettings) => {
-      const targets = jobs.filter((job) => job.meta !== null && job.status !== "running");
+    async (settings: CompressionSettings, onlyJobIds?: string[]) => {
+      const targets = jobs.filter(
+        (job) =>
+          job.meta !== null &&
+          job.status !== "running" &&
+          (onlyJobIds === undefined || onlyJobIds.includes(job.id)),
+      );
       if (targets.length === 0) return;
+
+      // Object URLs for results we are about to replace are no longer
+      // reachable; release them now rather than holding every attempt's output
+      // until the page unloads.
+      for (const job of targets) {
+        if (job.resultUrl) {
+          URL.revokeObjectURL(job.resultUrl);
+          objectUrlsRef.current.delete(job.resultUrl);
+        }
+      }
 
       cancelledRef.current = false;
       setIsRunning(true);

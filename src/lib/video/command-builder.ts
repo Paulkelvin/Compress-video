@@ -26,10 +26,22 @@ function codecToFfmpegArgs(codec: VideoCodec): { encoder: string; extra: string[
 export const LOG_LEVEL_ARGS = ["-v", "info", "-stats"];
 
 function buildInputAndMapArgs(inputName: string, plan: ResolvedPlan): string[] {
-  const args: string[] = [...LOG_LEVEL_ARGS, "-fflags", "+genpts", "-i", inputName];
+  const args: string[] = [...LOG_LEVEL_ARGS, "-fflags", "+genpts"];
+
+  // `-ss` before `-i` seeks rather than decoding and discarding everything up
+  // to the start point, which is the difference between instant and minutes on
+  // a long video. Since the video is re-encoded (never stream-copied), the seek
+  // is frame-accurate rather than snapping to the previous keyframe. `-t` takes
+  // a duration, avoiding the ambiguity of whether `-to` counts from the file
+  // start or the seek point.
+  if (plan.trim) {
+    args.push("-ss", plan.trim.startSec.toFixed(3));
+  }
+
+  args.push("-i", inputName);
 
   if (plan.trim) {
-    args.push("-ss", plan.trim.startSec.toFixed(3), "-to", plan.trim.endSec.toFixed(3));
+    args.push("-t", (plan.trim.endSec - plan.trim.startSec).toFixed(3));
   }
 
   args.push("-map", "0:v:0");

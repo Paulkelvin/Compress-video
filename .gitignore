@@ -46,3 +46,6 @@ next-env.d.ts
 # playwright
 /test-results/
 /playwright-report/
+
+# local design checks written by scripts/screenshots.mjs
+/screenshots/

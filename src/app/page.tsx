@@ -33,6 +33,15 @@ const DEFAULT_SETTINGS: CompressionSettings = {
   advanced: { crf: 23, codec: "h264", presetSpeed: "veryfast" },
 };
 
+/** Phrases the estimate against the current size. Predictions this rough
+ * shouldn't claim a saving they can't really tell apart from no change. */
+function estimateComparison(estimatedBytes: number, currentBytes: number): string {
+  const ratio = currentBytes > 0 ? estimatedBytes / currentBytes : 1;
+  if (ratio > 0.95 && ratio < 1.05) return `— about what it is now, ${formatBytes(currentBytes)}`;
+  if (ratio <= 0.95) return `— down from ${formatBytes(currentBytes)}`;
+  return `— it is ${formatBytes(currentBytes)} now, so this wouldn't help`;
+}
+
 /** The size limit the user is actually working against, if they named one. */
 function activeTargetSizeMB(settings: CompressionSettings): number | null {
   if (settings.mode === "targetSize") return settings.targetSizeMB;
@@ -88,7 +97,8 @@ export default function Home() {
               quality: settings.quality === "light" ? "balanced" : "maximum",
             };
       setSettings(tighter);
-      void compressAll(tighter);
+      // Only this video — the rest of the batch keeps the results it has.
+      void compressAll(tighter, [job.id]);
     },
     [compressAll, settings],
   );
@@ -169,14 +179,21 @@ export default function Home() {
                 </p>
               )}
 
+              {plan?.alreadyFitsTarget && (
+                <p className="rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] px-4 py-3 text-sm">
+                  This video is already small enough to send — you can use it as it is.
+                  Compressing it again would only cost quality.
+                </p>
+              )}
+
               {plan?.possible && !isRunning && (
                 <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[var(--border)] bg-[var(--surface-muted)] p-4">
-                  <p className="text-sm">
+                  <p data-testid="size-estimate" className="text-sm">
                     <span className="text-[var(--foreground-muted)]">Should come out around </span>
                     <span className="font-semibold">{formatBytes(plan.estimatedSizeBytes)}</span>
                     <span className="text-[var(--foreground-muted)]">
                       {" "}
-                      — down from {formatBytes(selectedJob.file.size)}
+                      {estimateComparison(plan.estimatedSizeBytes, selectedJob.file.size)}
                     </span>
                   </p>
                   <button
