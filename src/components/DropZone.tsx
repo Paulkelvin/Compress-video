@@ -1,0 +1,99 @@
+"use client";
+
+import { useCallback, useRef, useState } from "react";
+
+interface DropZoneProps {
+  onFiles: (files: File[]) => void;
+  compact?: boolean;
+  disabled?: boolean;
+}
+
+export function DropZone({ onFiles, compact = false, disabled = false }: DropZoneProps) {
+  const [isDragging, setIsDragging] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const handleDrop = useCallback(
+    (event: React.DragEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      setIsDragging(false);
+      if (disabled) return;
+      const files = Array.from(event.dataTransfer.files);
+      if (files.length > 0) onFiles(files);
+    },
+    [onFiles, disabled],
+  );
+
+  const openPicker = useCallback(() => {
+    if (!disabled) inputRef.current?.click();
+  }, [disabled]);
+
+  return (
+    <div
+      onDragOver={(event) => {
+        event.preventDefault();
+        if (!disabled) setIsDragging(true);
+      }}
+      onDragLeave={() => setIsDragging(false)}
+      onDrop={handleDrop}
+      className={[
+        "rounded-2xl border-2 border-dashed transition-colors",
+        compact ? "p-6" : "p-10 sm:p-16",
+        isDragging
+          ? "border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_8%,transparent)]"
+          : "border-[var(--border)] bg-[var(--surface-muted)]",
+        disabled ? "opacity-60" : "",
+      ].join(" ")}
+    >
+      <input
+        ref={inputRef}
+        type="file"
+        accept="video/*,.mkv,.mov,.m4v,.3gp,.ts"
+        multiple
+        className="sr-only"
+        disabled={disabled}
+        onChange={(event) => {
+          const files = Array.from(event.target.files ?? []);
+          if (files.length > 0) onFiles(files);
+          // Allows re-picking the same file after removing it from the queue.
+          event.target.value = "";
+        }}
+      />
+
+      <div className="flex flex-col items-center text-center gap-3">
+        {!compact && (
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            className="w-10 h-10 text-[var(--foreground-muted)]"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+          >
+            <path strokeLinecap="round" strokeLinejoin="round" d="M12 16V4m0 0L8 8m4-4 4 4" />
+            <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+          </svg>
+        )}
+
+        <div>
+          <p className={compact ? "text-base font-medium" : "text-xl sm:text-2xl font-semibold"}>
+            {compact ? "Add another video" : "Drop a video here"}
+          </p>
+          <p className="mt-1 text-sm text-[var(--foreground-muted)]">
+            {compact
+              ? "Videos are added to the queue below"
+              : "Or choose one from your device. It never leaves your phone or computer."}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={openPicker}
+          disabled={disabled}
+          className="mt-1 rounded-xl bg-[var(--accent)] px-5 py-2.5 text-sm font-semibold text-[var(--accent-foreground)] hover:opacity-90 disabled:opacity-50"
+        >
+          Choose a video
+        </button>
+      </div>
+    </div>
+  );
+}

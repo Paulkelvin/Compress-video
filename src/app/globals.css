@@ -1,0 +1,78 @@
+@import "tailwindcss";
+
+:root {
+  --background: #ffffff;
+  --surface: #ffffff;
+  --surface-muted: #f5f6f8;
+  --border: #e3e5ea;
+  --foreground: #14161a;
+  --foreground-muted: #5c626d;
+  --accent: #2563eb;
+  --accent-foreground: #ffffff;
+  --danger: #b42318;
+  --warning-bg: #fff8e6;
+  --warning-border: #f3d9a0;
+  --warning-fg: #7a5300;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0d0f13;
+    --surface: #14171d;
+    --surface-muted: #1b1f27;
+    --border: #2a2f39;
+    --foreground: #f2f4f7;
+    --foreground-muted: #a0a7b4;
+    --accent: #5b8cff;
+    --accent-foreground: #0d0f13;
+    --danger: #ff9d94;
+    --warning-bg: #2a2110;
+    --warning-border: #4d3c15;
+    --warning-fg: #f0cd85;
+  }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-border-subtle: var(--border);
+  --color-foreground: var(--foreground);
+  --color-foreground-muted: var(--foreground-muted);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-danger: var(--danger);
+  --color-warning-bg: var(--warning-bg);
+  --color-warning-border: var(--warning-border);
+  --color-warning-fg: var(--warning-fg);
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial,
+    "Apple Color Emoji", "Segoe UI Emoji", sans-serif;
+}
+
+/* Keyboard focus must stay visible everywhere; this is the floor, not a style. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+input[type="range"] {
+  accent-color: var(--accent);
+}

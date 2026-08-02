@@ -1,0 +1,128 @@
+# Shrink a video
+
+A video compressor that runs entirely in the browser. Files never leave the
+device — there is no backend, no upload, no account, and no watermark.
+
+Built with Next.js (App Router, static export), ffmpeg.wasm, and Tailwind.
+
+## Running it
+
+```bash
+npm install     # also copies the ffmpeg.wasm core into public/ffmpeg
+npm run dev     # http://localhost:3000
+```
+
+```bash
+npm run build              # static export to out/
+node scripts/serve-out.mjs # serve out/ with the required headers
+npm test                   # Playwright end-to-end tests
+```
+
+`next start` cannot serve an `output: export` build, and the export needs
+cross-origin isolation headers, so use `scripts/serve-out.mjs` to check a
+production build locally.
+
+## Keeping audio in sync
+
+This is the requirement the whole thing is judged on. Phone recordings, screen
+captures and Zoom exports are almost always variable frame rate (VFR), and
+re-encoding them naively makes audio slide against the picture over the length
+of the video.
+
+- **Every input is probed for VFR** before encoding, by comparing
+  `r_frame_rate` against `avg_frame_rate`. An unknown or nonsense average
+  counts as VFR — that is what WebM/Matroska screen recordings look like, and
+  assuming CFR there is exactly what causes drift.
+- **VFR sources encode with `-fps_mode cfr`**, so timestamps are normalised
+  rather than passed through. `-r` is never applied without it.
+- `-fflags +genpts` regenerates malformed timestamps, `-async 1` resamples
+  audio onto the video timeline, and streams are mapped explicitly
+  (`-map 0:v:0 -map 0:a:0`) so multi-track files can't pick up the wrong audio.
+- **Audio is stream-copied by default.** It's small relative to video, and
+  every re-encode is another chance to introduce drift. It's only re-encoded
+  when the user lowers audio quality or the source codec can't go in an MP4.
+- **Every encode is verified.** The output's video and audio stream durations
+  are probed separately; if they differ by more than 100 ms the result is not
+  returned. It re-runs once with CFR forced and the audio genuinely re-encoded
+  against the normalised timeline. Both durations are logged to the console as
+  `[sync] … drift=…ms`.
+- The result screen has a **"Jump to the end"** control, because drift is
+  invisible in the first ten seconds and obvious in the last ten.
+
+## Notes on ffmpeg.wasm
+
+Four things about ffmpeg.wasm cost real time to work out. Each is load-bearing;
+removing any of them breaks the app in a way whose error message points
+somewhere else entirely.
+
+**Encoder threads must be set explicitly.** Left alone, x264 asks for about
+1.5× the core count, but the multi-threaded core has a fixed pthread pool sized
+to the core count. The surplus threads never start and the encode dies partway
+through the first frame with `null function or function signature mismatch`,
+which looks like a corrupt build rather than a thread-count problem. Every
+encode passes `-threads` capped to `navigator.hardwareConcurrency`
+(`src/lib/video/threads.ts`).
+
+**`ffprobe -v error` silences later encodes.** ffprobe and ffmpeg share one
+wasm module, so the log level ffprobe sets persists. The `frame=… time=…` line
+that drives the progress bar is logged at INFO, so after any probe it stops
+being emitted and progress sits at zero. Encodes re-assert `-v info -stats`.
+
+**The package's UMD build cannot be used.** `@ffmpeg/ffmpeg`'s `main` field
+points at a prebuilt bundle with a build-time `file:///…` frozen in as its
+`import.meta.url`. Anything resolved against it — the class worker, and the core
+URL the pthread workers import — points at `file://`, which the Worker
+constructor rejects. `scripts/build-workers.mjs` builds the class and its worker
+from `dist/esm` instead, and the app loads that bundle at runtime.
+
+**Null output must be `/dev/null`, not `-`.** A bare dash means stdout, and
+ffmpeg.wasm has no stdout to write to — it aborts the whole module. This
+matters for two-pass analysis passes.
+
+Also worth knowing: `Aborted()` appears in the log after *every* successful run.
+It's how the core exits, not an error.
+
+### Where the work happens
+
+`CompressorEngine` (`src/lib/video/engine.ts`) runs on the main thread, but no
+encoding does: `FFmpeg` spawns its own dedicated worker for the core, which
+spawns pthread workers for libx264. What's left on the main thread is parsing
+log lines and awaiting promises. Wrapping this in a further worker was tried and
+reverted — it buys nothing and only adds a level for the core's own workers to
+resolve through.
+
+Batches run strictly sequentially. Two encodes at once exhaust wasm memory and
+take the tab with them.
+
+### Files with no duration
+
+Streamed WebM — anything from MediaRecorder, and many screen-capture tools —
+carries no duration in its header, so ffprobe reports 0. Since every
+target-size calculation divides by duration, the browser's own demuxer is asked
+instead (`src/lib/video/measure-duration.ts`), which is effectively instant.
+Decoding the whole file in wasm to find the last timestamp would take minutes on
+a large video. If the duration still can't be established, size-targeting is
+disabled with an explanation and quality-based encoding still works.
+
+## Tests
+
+`npm test` runs Playwright against a production build. The fixtures are
+generated in the browser with `canvas.captureStream()` + `MediaRecorder`, which
+produces genuinely variable-frame-rate video with audio — the same shape as a
+screen recording, and the input that breaks naive tools. The suite checks that
+the page is cross-origin isolated, that the workers are served as real
+JavaScript rather than raw source, that a VFR clip compresses within the 100 ms
+drift tolerance, that a silent video works, and that an impossible target size
+is refused before encoding starts.
+
+Set `localStorage.debug = "ffmpeg"` to echo raw ffmpeg output to the console.
+`scripts/debug-run.mjs` drives the whole flow in a real browser and prints
+everything.
+
+## Deploying
+
+Static export, no server functions. `vercel.json` carries the
+`Cross-Origin-Opener-Policy: same-origin` and
+`Cross-Origin-Embedder-Policy: require-corp` headers that `SharedArrayBuffer`
+requires; the equivalent block in `next.config.ts` covers `next dev`, since
+headers declared there don't apply to an export. Both must stay in sync.
