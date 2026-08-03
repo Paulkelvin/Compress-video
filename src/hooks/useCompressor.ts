@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CancelledError, CompressorEngine } from "@/lib/video/engine";
 import { measureDurationFromUrl } from "@/lib/video/measure-duration";
+import { capturePosterFromUrl } from "@/lib/video/thumbnail";
 import type {
   CompressionSettings,
   EncodeProgress,
@@ -29,6 +30,8 @@ export interface Job {
   error: string | null;
   originalUrl: string;
   resultUrl: string | null;
+  /** First-frame poster, so players don't show as black rectangles. */
+  posterUrl: string | null;
 }
 
 const IDLE_PROGRESS: EncodeProgress = { phase: "idle", fraction: 0, etaSec: null };
@@ -94,6 +97,7 @@ export function useCompressor() {
         error: null,
         originalUrl: trackUrl(URL.createObjectURL(file)),
         resultUrl: null,
+        posterUrl: null,
       }));
 
       setJobs((current) => [...current, ...newJobs]);
@@ -113,6 +117,11 @@ export function useCompressor() {
             );
           }
           updateJob(job.id, { meta, status: "ready", progress: IDLE_PROGRESS });
+
+          // Best-effort and non-blocking: a missing poster is cosmetic.
+          void capturePosterFromUrl(job.originalUrl).then((posterUrl) => {
+            if (posterUrl) updateJob(job.id, { posterUrl });
+          });
         } catch (error) {
           updateJob(job.id, {
             status: "error",
@@ -199,6 +208,8 @@ export function useCompressor() {
             outDurationSec: output.outDurationSec,
             driftMs: output.driftMs,
             retried: output.retried,
+            keptOriginal: output.keptOriginal,
+            driftUnresolved: output.driftUnresolved,
           };
           updateJob(job.id, {
             status: "done",

@@ -7,13 +7,21 @@ interface ComparePlayerProps {
   originalUrl: string;
   compressedUrl: string;
   durationSec: number;
+  /** First frame of the source. Without it both players sit black until
+   * played, which reads as broken rather than as not-yet-started. */
+  posterUrl: string | null;
 }
 
 /** Where "jump to end" lands. Drift shows up in the last few seconds, and
  * seeking to the very last frame often just pauses on a still. */
 const END_OFFSET_SEC = 8;
 
-export function ComparePlayer({ originalUrl, compressedUrl, durationSec }: ComparePlayerProps) {
+export function ComparePlayer({
+  originalUrl,
+  compressedUrl,
+  durationSec,
+  posterUrl,
+}: ComparePlayerProps) {
   const originalRef = useRef<HTMLVideoElement>(null);
   const compressedRef = useRef<HTMLVideoElement>(null);
   const [linked, setLinked] = useState(true);
@@ -80,6 +88,7 @@ export function ComparePlayer({ originalUrl, compressedUrl, durationSec }: Compa
           <video
             ref={originalRef}
             src={originalUrl}
+            poster={posterUrl ?? undefined}
             controls
             playsInline
             preload="metadata"
@@ -97,6 +106,7 @@ export function ComparePlayer({ originalUrl, compressedUrl, durationSec }: Compa
           <video
             ref={compressedRef}
             src={compressedUrl}
+            poster={posterUrl ?? undefined}
             controls
             playsInline
             preload="metadata"

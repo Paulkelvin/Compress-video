@@ -4,7 +4,7 @@ import type { FFmpeg as FFmpegClass } from "@ffmpeg/ffmpeg";
 import { buildFfprobeArgs, buildSinglePassArgs, buildTwoPassArgs } from "./command-builder";
 import { createEtaTracker, parseProgressTimeSec } from "./log-parser";
 import { resolvePlan, type ResolvedPlan } from "./plan";
-import { parseProbeJson } from "./probe";
+import { describeCodec, isDecodableVideoCodec, parseProbeJson } from "./probe";
 import type { EncodePhase, CompressionSettings, VideoMeta } from "./types";
 
 /**
@@ -71,6 +71,10 @@ export interface EncodeOutput {
   outAudioDurationSec: number | null;
   driftMs: number;
   retried: boolean;
+  /** True when the encode came out bigger and the original was returned. */
+  keptOriginal: boolean;
+  /** Drift still outside tolerance after the retry — the user is told. */
+  driftUnresolved: boolean;
 }
 
 export class CancelledError extends Error {
@@ -266,6 +270,16 @@ export class CompressorEngine {
     await instance.deleteFile(inputName).catch(() => {});
 
     const meta = parseProbeJson(raw, file.name, file.size);
+
+    // Fail by name here rather than letting an undecodable stream surface as
+    // an opaque encode error several minutes later.
+    if (!isDecodableVideoCodec(meta.videoCodec)) {
+      throw new Error(
+        `This video is in ${describeCodec(meta.videoCodec)}, which we can't read. ` +
+          "Re-saving or exporting it as H.264 will work.",
+      );
+    }
+
     console.log(
       `[probe] ${file.name}: ${meta.width}x${meta.height} ${meta.fps.toFixed(2)}fps ` +
         `r=${meta.rFrameRate} avg=${meta.avgFrameRate} vfr=${meta.isVFR} ` +
@@ -350,6 +364,32 @@ export class CompressorEngine {
     await instance.deleteFile(outputName).catch(() => {});
     await this.#cleanupPassLogs(instance);
 
+    // --- never hand back something bigger than we were given ---------------
+    // Re-encoding an already-efficient file can grow it, and a "compressor"
+    // that returns a larger file has simply failed. This is the last word on
+    // it, after the encode, not a guess made beforehand.
+    //
+    // Only when the output carries the same content, though: if the user asked
+    // for a trim or a smaller picture, the original is not a substitute for
+    // what they asked for, however small it is.
+    if (plan.isContentPreserving && bytes.byteLength >= file.size) {
+      console.warn(
+        `[size] ${file.name}: output ${bytes.byteLength}B >= source ${file.size}B — returning the original untouched`,
+      );
+      return {
+        data: new Uint8Array(await file.arrayBuffer()),
+        fileName: file.name,
+        mimeType: file.type || "video/mp4",
+        inDurationSec: plan.effectiveDurationSec,
+        outDurationSec: durations.videoSec,
+        outAudioDurationSec: durations.audioSec,
+        driftMs: 0,
+        retried,
+        keptOriginal: true,
+        driftUnresolved: false,
+      };
+    }
+
     return {
       data: bytes,
       fileName: plan.outputFileName,
@@ -359,6 +399,11 @@ export class CompressorEngine {
       outAudioDurationSec: durations.audioSec,
       driftMs,
       retried,
+      keptOriginal: false,
+      // The spec is explicit that a file past tolerance must never be handed
+      // back as though nothing happened, so if the retry didn't fix it we say
+      // so rather than staying quiet.
+      driftUnresolved: driftMs > DRIFT_TOLERANCE_MS,
     };
   }
 

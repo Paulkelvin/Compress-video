@@ -61,7 +61,15 @@ function buildInputAndMapArgs(inputName: string, plan: ResolvedPlan): string[] {
 
 function buildAudioArgs(plan: ResolvedPlan): string[] {
   if (plan.audioAction === "remove") return ["-an"];
-  const args = ["-async", "1"];
+
+  // `-shortest` ends both streams together. Converting variable timestamps to
+  // a fixed rate rounds the video to whole frames while the audio keeps its
+  // own length, so the two tails can finish up to a couple of hundred
+  // milliseconds apart — enough to trip the drift check even though the file
+  // plays in sync throughout. Losing a fraction of a second from the end of
+  // one stream is a far better trade than shipping a mismatch.
+  const args = ["-async", "1", "-shortest"];
+
   if (plan.audioAction === "copy") {
     return [...args, "-c:a", "copy"];
   }

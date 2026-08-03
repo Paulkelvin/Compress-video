@@ -22,6 +22,26 @@ npm test                   # Playwright end-to-end tests
 cross-origin isolation headers, so use `scripts/serve-out.mjs` to check a
 production build locally.
 
+## How you choose a size
+
+Type the size you need — that's the main control, in KB or MB, defaulted to
+about half of whatever was loaded. Under it sits a plain quality choice
+(Light / Balanced / Maximum) for "just make it smaller, no particular number".
+
+There are deliberately no destination presets. Platform limits change, so
+shipping "WhatsApp: 16 MB" means shipping a number that goes stale; anyone who
+needs 16 MB can type 16.
+
+Two rules keep the tool honest about what it can do:
+
+- **It never returns a file larger than the one it was given.** Re-encoding an
+  already-efficient video can grow it. If that happens the encode is discarded
+  and the original comes back untouched — but only when the output would have
+  been the same content. If a trim or a resize was asked for, the original is
+  not a substitute for it, however small it is.
+- **If the file already meets the target, it doesn't offer to compress.** It
+  says so and offers to save or share the file as it stands.
+
 ## Keeping audio in sync
 
 This is the requirement the whole thing is judged on. Phone recordings, screen
@@ -51,9 +71,9 @@ of the video.
 
 ## Notes on ffmpeg.wasm
 
-Four things about ffmpeg.wasm cost real time to work out. Each is load-bearing;
-removing any of them breaks the app in a way whose error message points
-somewhere else entirely.
+Five things about ffmpeg.wasm are worth knowing. Four of them cost real time to
+work out and are load-bearing — removing any one breaks the app in a way whose
+error message points somewhere else entirely.
 
 **Encoder threads must be set explicitly.** Left alone, x264 asks for about
 1.5× the core count, but the multi-threaded core has a fixed pthread pool sized
@@ -74,6 +94,14 @@ points at a prebuilt bundle with a build-time `file:///…` frozen in as its
 URL the pthread workers import — points at `file://`, which the Worker
 constructor rejects. `scripts/build-workers.mjs` builds the class and its worker
 from `dist/esm` instead, and the app loads that bundle at runtime.
+
+**What the core can decode.** Confirmed by running `ffmpeg -decoders` against
+the shipped build (`scripts/probe-codecs.mjs`): H.264, **HEVC**, VP8, VP9, AV1,
+MPEG-4, Apple ProRes, plus AAC, MP3, Opus and Vorbis audio. HEVC being present
+matters most — it means iPhone footage decodes natively, with no WebCodecs
+detour. Encoding is libx264, libx265, VP8/VP9, AAC and Opus. A file whose codec
+isn't on the decode list is rejected by name up front rather than failing
+opaquely part-way through an encode.
 
 **Null output must be `/dev/null`, not `-`.** A bare dash means stdout, and
 ffmpeg.wasm has no stdout to write to — it aborts the whole module. This
@@ -104,6 +132,14 @@ Decoding the whole file in wasm to find the last timestamp would take minutes on
 a large video. If the duration still can't be established, size-targeting is
 disabled with an explanation and quality-based encoding still works.
 
+## Offline
+
+A service worker (`public/sw.js`) caches the app shell and, on first use, the
+ffmpeg core — the 32MB wasm is fetched lazily rather than precached so it never
+stalls a first visit. After one successful run the app works with no connection
+at all, which matters given how often "this video won't send" and "bad signal"
+turn up together.
+
 ## Tests
 
 `npm test` runs Playwright against a production build. The fixtures are
@@ -112,8 +148,10 @@ produces genuinely variable-frame-rate video with audio — the same shape as a
 screen recording, and the input that breaks naive tools. The suite checks that
 the page is cross-origin isolated, that the workers are served as real
 JavaScript rather than raw source, that a VFR clip compresses within the 100 ms
-drift tolerance, that a silent video works, and that an impossible target size
-is refused before encoding starts.
+drift tolerance, that a silent video works, that a typed target is actually
+met, that trimming applies, that a batch runs sequentially, that a file already
+under target is offered as-is, that the output is never larger than the input,
+and that an impossible target is refused before encoding starts.
 
 Set `localStorage.debug = "ffmpeg"` to echo raw ffmpeg output to the console.
 `scripts/debug-run.mjs` drives the whole flow in a real browser and prints

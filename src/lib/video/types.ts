@@ -2,7 +2,8 @@ export type ResolutionOption = "original" | "1080p" | "720p" | "480p";
 export type FpsOption = "original" | 30 | 24;
 export type AudioMode = "keep" | "reduce" | "remove";
 export type QualityLevel = "light" | "balanced" | "maximum";
-export type CompressionMode = "preset" | "targetSize" | "quality";
+export type CompressionMode = "targetSize" | "quality";
+export type SizeUnit = "KB" | "MB";
 export type VideoCodec = "h264" | "h265" | "vp9";
 
 export interface AudioStreamInfo {
@@ -47,8 +48,11 @@ export interface AdvancedSettings {
 
 export interface CompressionSettings {
   mode: CompressionMode;
-  presetId: string | null;
-  targetSizeMB: number | null;
+  /** The size the user is aiming for, in bytes. Stored in bytes rather than in
+   * whichever unit is on screen so the two can't drift apart. */
+  targetSizeBytes: number | null;
+  /** Which unit the size field is showing — presentation only. */
+  sizeUnit: SizeUnit;
   quality: QualityLevel;
   resolution: ResolutionOption;
   fps: FpsOption;
@@ -87,14 +91,9 @@ export interface EncodeResult {
   outDurationSec: number;
   driftMs: number;
   retried: boolean;
-}
-
-export interface DestinationPreset {
-  id: string;
-  label: string;
-  description: string;
-  kind: "size" | "bitrate";
-  targetSizeMB?: number;
-  videoKbps?: number;
-  resolutionCap?: ResolutionOption;
+  /** True when compressing made the file bigger, so the original was returned
+   * untouched instead. */
+  keptOriginal: boolean;
+  /** Audio and video still differ by more than the tolerance after a retry. */
+  driftUnresolved: boolean;
 }

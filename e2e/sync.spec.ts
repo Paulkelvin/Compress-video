@@ -16,6 +16,11 @@ function resultSummary(page: Page) {
   return page.getByTestId("result-summary");
 }
 
+/** The size field is the primary control now that presets are gone. */
+function sizeField(page: Page) {
+  return page.getByRole("spinbutton", { name: /Size you need/ });
+}
+
 function collectLogs(page: Page) {
   const lines: string[] = [];
   page.on("console", (message: ConsoleMessage) => lines.push(message.text()));
@@ -50,6 +55,22 @@ async function generateAndDrop(page: Page, name: string, options: MakeVideoOptio
   return bytes.length;
 }
 
+/** Pulls a size in KB out of any of the "1.2 MB" / "948 KB" strings on screen. */
+function readKb(text: string): number {
+  const match = /([\d.]+)\s*(B|KB|MB)/.exec(text);
+  if (!match) return 0;
+  const value = Number(match[1]);
+  if (match[2] === "MB") return value * 1024;
+  if (match[2] === "B") return value / 1024;
+  return value;
+}
+
+/** Sets the target in MB, which the size field expects once a file is loaded. */
+async function setTargetMb(page: Page, megabytes: number) {
+  await page.getByRole("button", { name: "MB", exact: true }).click();
+  await sizeField(page).fill(String(megabytes));
+}
+
 test.describe("browser video compressor", () => {
   test("the page is cross-origin isolated and has SharedArrayBuffer", async ({ page }) => {
     await page.goto("/");
@@ -62,6 +83,15 @@ test.describe("browser video compressor", () => {
     expect(capabilities.hasSharedArrayBuffer).toBe(true);
     expect(capabilities.crossOriginIsolated).toBe(true);
     await expect(page.getByRole("heading", { level: 1 })).toContainText("small enough to send");
+  });
+
+  test("the first screen is only the drop zone", async ({ page }) => {
+    await page.goto("/");
+
+    await expect(page.getByRole("button", { name: "Choose a video" })).toBeVisible();
+    // Nothing to configure until there is something to configure.
+    await expect(page.getByText("How small does it need to be?")).toHaveCount(0);
+    await expect(page.getByText("Advanced")).toHaveCount(0);
   });
 
   test("the ffmpeg bundles are served as real, self-contained JavaScript", async ({ page }) => {
@@ -92,11 +122,10 @@ test.describe("browser video compressor", () => {
       jitter: true,
     });
 
-    // Probing must finish and surface real metadata.
     await expect(page.getByText("Length")).toBeVisible({ timeout: 120_000 });
 
     const probeLine = lines.find((line) => line.includes("[probe]"));
-    expect(probeLine, "worker never reported probe results").toBeTruthy();
+    expect(probeLine, "never reported probe results").toBeTruthy();
     console.log("PROBE:", probeLine);
 
     // Quality mode is single-pass, so this exercises the sync path fastest.
@@ -109,12 +138,10 @@ test.describe("browser video compressor", () => {
     console.log("SYNC LOGS:", JSON.stringify(syncLogs));
     expect(syncLogs.length, "no sync verification ran").toBeGreaterThan(0);
 
-    // The last entry is the state of the file the user actually receives.
     const final = syncLogs[syncLogs.length - 1];
     expect(final.audioSec, "audio track was lost").not.toBeNull();
     expect(final.driftMs).toBeLessThanOrEqual(DRIFT_TOLERANCE_MS);
 
-    // And the preview must offer the end-of-video check.
     await expect(page.getByRole("button", { name: "Jump to the end" })).toBeVisible();
   });
 
@@ -142,11 +169,11 @@ test.describe("browser video compressor", () => {
     expect(syncLogs[syncLogs.length - 1].audioSec).toBeNull();
   });
 
-  test("a destination preset hits its size limit with audio still in sync", async ({ page }) => {
+  test("a typed target size is met, with audio still in sync", async ({ page }) => {
     const lines = collectLogs(page);
     await page.goto("/");
 
-    await generateAndDrop(page, "for-whatsapp.webm", {
+    await generateAndDrop(page, "needs-to-fit.webm", {
       durationSec: 10,
       width: 640,
       height: 360,
@@ -156,30 +183,29 @@ test.describe("browser video compressor", () => {
 
     await expect(page.getByText("Length")).toBeVisible({ timeout: 120_000 });
 
-    // Discord is the tightest preset at 10 MB, so it exercises the two-pass
-    // target-size path rather than a CRF encode.
-    await page.getByRole("button", { name: /^Discord/ }).click();
-    await page.getByRole("button", { name: /^Compress$/ }).click();
+    // A real reduction from the ~1MB fixture, via the two-pass path.
+    await page.getByRole("button", { name: "KB", exact: true }).click();
+    await sizeField(page).fill("400");
 
+    await page.getByRole("button", { name: /^Compress$/ }).click();
     await expect(resultSummary(page)).toBeVisible({ timeout: 240_000 });
 
-    // Both passes must have run.
-    const phases = lines.join("\n");
-    expect(phases).toContain("[sync]");
-
-    const syncLogs = parseSyncLogs(lines);
-    const final = syncLogs[syncLogs.length - 1];
-    console.log("PRESET SYNC:", JSON.stringify(final));
+    const final = parseSyncLogs(lines).at(-1)!;
+    console.log("TARGET SYNC:", JSON.stringify(final));
     expect(final.audioSec).not.toBeNull();
     expect(final.driftMs).toBeLessThanOrEqual(DRIFT_TOLERANCE_MS);
 
-    // And the headline figure must show a real reduction, under the limit.
+    // Landing under the number that was asked for is the whole point.
     const summary = await resultSummary(page).innerText();
-    const outputMb = /→\s*([\d.]+)\s*(KB|MB)/.exec(summary);
-    expect(outputMb, `could not read output size from "${summary}"`).toBeTruthy();
-    const sizeMb =
-      outputMb![2] === "KB" ? Number(outputMb![1]) / 1024 : Number(outputMb![1]);
-    expect(sizeMb).toBeLessThanOrEqual(10);
+    const match = /→\s*([\d.]+)\s*(B|KB|MB)/.exec(summary);
+    expect(match, `could not read output size from "${summary}"`).toBeTruthy();
+    const kb =
+      match![2] === "MB"
+        ? Number(match![1]) * 1024
+        : match![2] === "B"
+          ? Number(match![1]) / 1024
+          : Number(match![1]);
+    expect(kb).toBeLessThanOrEqual(400);
   });
 
   test("trimming shortens the output and keeps it in sync", async ({ page }) => {
@@ -196,10 +222,9 @@ test.describe("browser video compressor", () => {
 
     await expect(page.getByText("Length")).toBeVisible({ timeout: 120_000 });
 
-    // Keep roughly the first five seconds.
-    const endSlider = page.getByRole("slider").nth(1);
-    await endSlider.fill("5");
-    await expect(page.getByText(/Keeping 0:0\d of/)).toBeVisible();
+    // One track, two handles: the end handle is the second slider.
+    await page.getByRole("slider", { name: "End of the part to keep" }).fill("5");
+    await expect(page.getByText(/Keeping 0:0\d/)).toBeVisible();
 
     await page.getByRole("button", { name: /^Balanced/ }).click();
     await page.getByRole("button", { name: /^Compress$/ }).click();
@@ -207,14 +232,13 @@ test.describe("browser video compressor", () => {
 
     const final = parseSyncLogs(lines).at(-1)!;
     console.log("TRIM SYNC:", JSON.stringify(final));
-    // The trim must actually have been applied, not silently ignored.
     expect(final.videoSec).toBeLessThan(7);
     expect(final.videoSec).toBeGreaterThan(3);
     expect(final.audioSec).not.toBeNull();
     expect(final.driftMs).toBeLessThanOrEqual(DRIFT_TOLERANCE_MS);
   });
 
-  test("a batch runs one file at a time and produces a result for each", async ({ page }) => {
+  test("a batch runs one file at a time and offers a single zip", async ({ page }) => {
     const lines = collectLogs(page);
     await page.goto("/");
 
@@ -233,13 +257,10 @@ test.describe("browser video compressor", () => {
     ]);
 
     await expect(page.getByText("Length")).toBeVisible({ timeout: 120_000 });
-    await expect(page.getByRole("button", { name: /Compress all 2/ })).toBeVisible();
-
     await page.getByRole("button", { name: /^Balanced/ }).click();
     await page.getByRole("button", { name: /Compress all 2/ }).click();
 
-    // Both finish, and "Save all" only appears once both have results.
-    await expect(page.getByRole("button", { name: /Save all 2/ })).toBeVisible({
+    await expect(page.getByRole("button", { name: /Save all 2 as a zip/ })).toBeVisible({
       timeout: 300_000,
     });
 
@@ -253,12 +274,9 @@ test.describe("browser video compressor", () => {
     }
   });
 
-  test("a file that already fits its destination is never inflated", async ({ page }) => {
+  test("a file already under the target is offered as-is, not compressed", async ({ page }) => {
     await page.goto("/");
 
-    // A small clip against WhatsApp's 16 MB limit. Solving purely for the
-    // target would pick a bitrate far above the source and hand back a file
-    // many times larger than the one that went in.
     await generateAndDrop(page, "already-small.webm", {
       durationSec: 6,
       width: 320,
@@ -268,21 +286,57 @@ test.describe("browser video compressor", () => {
     });
 
     await expect(page.getByText("Length")).toBeVisible({ timeout: 120_000 });
-    await page.getByRole("button", { name: /^WhatsApp/ }).click();
 
-    await expect(page.getByText(/already small enough to send/)).toBeVisible();
+    // Ask for far more room than the file needs.
+    await setTargetMb(page, 50);
 
-    // The estimate shown before committing must not promise a bigger file.
-    const estimate = await page.getByTestId("size-estimate").innerText();
-    const match = /around\s+([\d.]+)\s*(B|KB|MB)/.exec(estimate);
-    expect(match, `could not read estimate from "${estimate}"`).toBeTruthy();
-    const estimateMb =
-      match![2] === "MB"
-        ? Number(match![1])
-        : match![2] === "KB"
-          ? Number(match![1]) / 1024
-          : Number(match![1]) / (1024 * 1024);
-    expect(estimateMb).toBeLessThan(2);
+    await expect(page.getByText(/already small enough/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Use it as it is" })).toBeVisible();
+    // No invitation to do pointless work.
+    await expect(page.getByRole("button", { name: /^Compress$/ })).toHaveCount(0);
+  });
+
+  test("the result is never larger than the file that went in", async ({ page }) => {
+    const lines = collectLogs(page);
+    await page.goto("/");
+
+    // These are the dimensions that used to come back 7% *bigger*: a short
+    // clip whose source encoding is already efficient enough that a re-encode
+    // gains nothing.
+    await generateAndDrop(page, "already-efficient.webm", {
+      durationSec: 5,
+      width: 640,
+      height: 360,
+      withAudio: true,
+      jitter: true,
+    });
+
+    await expect(page.getByText("Length")).toBeVisible({ timeout: 120_000 });
+
+    const currentSize = await page.getByTestId("current-size").innerText();
+    const sourceKb = readKb(currentSize);
+    expect(sourceKb, `could not read current size from "${currentSize}"`).toBeGreaterThan(0);
+
+    await page.getByRole("button", { name: /^Balanced/ }).click();
+    await page.getByRole("button", { name: /^Compress$/ }).click();
+    await expect(resultSummary(page)).toBeVisible({ timeout: 240_000 });
+
+    const summary = await resultSummary(page).innerText();
+    console.log("NEVER-BIGGER:", summary);
+
+    // The invariant, however the encoder happened to perform: a compressor
+    // must not hand back something larger than it was given.
+    expect(summary, "reported a bigger file").not.toMatch(/bigger/);
+    const outputKb = readKb(summary.split("→")[1] ?? "");
+    expect(outputKb).toBeLessThanOrEqual(sourceKb);
+
+    // If the encode did come out bigger, the original must be what we return.
+    if (/about the same/.test(summary)) {
+      const keptOriginal = lines.some((line) => line.includes("returning the original untouched"));
+      if (keptOriginal) {
+        await expect(page.getByText(/given you\s+the original back/)).toBeVisible();
+      }
+    }
   });
 
   test("an impossible target size is refused before encoding starts", async ({ page }) => {
@@ -298,10 +352,11 @@ test.describe("browser video compressor", () => {
 
     await expect(page.getByText("Length")).toBeVisible({ timeout: 120_000 });
 
-    // 0.05 MB over 8 seconds is far below any watchable bitrate.
-    await page.getByLabel("Target size in megabytes").fill("0.05");
+    // 20 KB over 8 seconds is far below any watchable bitrate.
+    await page.getByRole("button", { name: "KB", exact: true }).click();
+    await sizeField(page).fill("20");
 
-    await expect(page.getByText(/too small for this video's length/)).toBeVisible();
+    await expect(page.getByText(/too small for a video this long/)).toBeVisible();
     await expect(page.getByRole("button", { name: /^Compress$/ })).toHaveCount(0);
   });
 });

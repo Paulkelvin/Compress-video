@@ -76,3 +76,58 @@ body {
 input[type="range"] {
   accent-color: var(--accent);
 }
+
+/*
+ * Two-handle trim slider: the range inputs are stacked over one painted track,
+ * so the inputs themselves must be invisible and let clicks through — only the
+ * thumbs stay interactive. Both vendor prefixes are needed; a combined
+ * selector would be dropped wholesale by browsers that don't know one of them.
+ */
+.trim-handle {
+  pointer-events: none;
+}
+
+.trim-handle::-webkit-slider-runnable-track {
+  background: transparent;
+  border: none;
+  height: 100%;
+}
+
+.trim-handle::-moz-range-track {
+  background: transparent;
+  border: none;
+  height: 100%;
+}
+
+.trim-handle::-webkit-slider-thumb {
+  pointer-events: auto;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  background: var(--accent);
+  border: 3px solid var(--surface);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.35);
+  cursor: grab;
+}
+
+.trim-handle::-moz-range-thumb {
+  pointer-events: auto;
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  background: var(--accent);
+  border: 3px solid var(--surface);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.35);
+  cursor: grab;
+}
+
+.trim-handle:disabled::-webkit-slider-thumb {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.trim-handle:disabled::-moz-range-thumb {
+  cursor: not-allowed;
+  opacity: 0.5;
+}

@@ -3,11 +3,13 @@
 import { formatBytes, formatDuration } from "@/lib/format";
 import type { VideoMeta } from "@/lib/video/types";
 
-function Fact({ label, value }: { label: string; value: string }) {
+function Fact({ label, value, testId }: { label: string; value: string; testId?: string }) {
   return (
     <div className="min-w-0">
       <dt className="text-xs text-[var(--foreground-muted)]">{label}</dt>
-      <dd className="text-sm font-medium truncate">{value}</dd>
+      <dd data-testid={testId} className="text-sm font-medium truncate">
+        {value}
+      </dd>
     </div>
   );
 }
@@ -17,12 +19,18 @@ export function VideoInfoBar({ meta }: { meta: VideoMeta }) {
     <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] p-4">
       <dl className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         <Fact label="Length" value={formatDuration(meta.durationSec)} />
-        <Fact label="Size now" value={formatBytes(meta.sizeBytes)} />
+        <Fact label="Size now" value={formatBytes(meta.sizeBytes)} testId="current-size" />
         <Fact
           label="Picture size"
-          value={meta.width && meta.height ? `${meta.width}×${meta.height}` : "Unknown"}
+          value={meta.width && meta.height ? `${meta.width}×${meta.height}` : "—"}
         />
-        <Fact label="Frame rate" value={meta.fps > 0 ? `${meta.fps.toFixed(0)} fps` : "Unknown"} />
+        {/* Never "Unknown": a file whose frame rate can't be read is a
+            variable-rate recording, not a broken one, and saying so next to
+            the VFR badge below reads as a fault. */}
+        <Fact
+          label="Frame rate"
+          value={meta.fps > 0 ? `${meta.fps.toFixed(0)} per second` : "Varies"}
+        />
       </dl>
 
       {(meta.isVFR || meta.hasMultipleAudioTracks || !meta.hasAudio) && (

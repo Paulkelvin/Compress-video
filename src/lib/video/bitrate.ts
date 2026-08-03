@@ -77,6 +77,10 @@ function interpolateBpp(crf: number): number {
   return 0.09;
 }
 
+/** Stand-in when the source doesn't report a frame rate — common for VFR
+ * recordings. Treating "unknown" as 1 fps would predict a file ~30x too small. */
+export const ASSUMED_FPS = 30;
+
 export function estimateVideoKbpsForCrf(
   crf: number,
   width: number,
@@ -84,6 +88,7 @@ export function estimateVideoKbpsForCrf(
   fps: number,
 ): number {
   const bpp = interpolateBpp(crf);
-  const pixelsPerSecond = width * height * Math.max(fps, 1);
+  const effectiveFps = fps > 0 ? fps : ASSUMED_FPS;
+  const pixelsPerSecond = width * height * effectiveFps;
   return (bpp * pixelsPerSecond) / 1000;
 }

@@ -1,14 +1,16 @@
 "use client";
 
 import { useId } from "react";
-import { DESTINATION_PRESETS } from "@/lib/video/presets";
+import { TargetSizeField } from "./TargetSizeField";
 import { TrimControl } from "./TrimControl";
+import { formatBytes } from "@/lib/format";
 import type {
   AudioMode,
   CompressionSettings,
   FpsOption,
   QualityLevel,
   ResolutionOption,
+  SizeUnit,
   VideoCodec,
   VideoMeta,
 } from "@/lib/video/types";
@@ -17,13 +19,15 @@ interface SettingsPanelProps {
   meta: VideoMeta;
   settings: CompressionSettings;
   onChange: (settings: CompressionSettings) => void;
+  /** Live prediction for the current settings. */
+  estimatedSizeBytes: number | null;
   disabled?: boolean;
 }
 
 const QUALITY_OPTIONS: Array<{ value: QualityLevel; label: string; blurb: string }> = [
   { value: "light", label: "Light", blurb: "Looks the same, a bit smaller" },
-  { value: "balanced", label: "Balanced", blurb: "About half the size, hard to tell the difference" },
-  { value: "maximum", label: "Maximum", blurb: "As small as it goes, some softness" },
+  { value: "balanced", label: "Balanced", blurb: "About half the size" },
+  { value: "maximum", label: "Maximum", blurb: "As small as it goes" },
 ];
 
 const RESOLUTION_OPTIONS: Array<{ value: ResolutionOption; label: string }> = [
@@ -53,29 +57,36 @@ const CODEC_OPTIONS: Array<{ value: VideoCodec; label: string }> = [
 
 const PRESET_SPEEDS = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow"];
 
-function SectionCard({
+function Card({
   title,
   hint,
   active,
+  primary,
   children,
 }: {
   title: string;
   hint?: string;
   active?: boolean;
+  primary?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <section
       className={[
-        "rounded-2xl border p-4 sm:p-5 transition-colors",
+        "rounded-2xl border transition-colors",
+        primary ? "p-5 sm:p-6" : "p-4 sm:p-5",
         active
           ? "border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_5%,var(--surface))]"
           : "border-[var(--border)] bg-[var(--surface)]",
       ].join(" ")}
     >
-      <h3 className="text-sm font-semibold">{title}</h3>
-      {hint && <p className="mt-0.5 text-xs text-[var(--foreground-muted)]">{hint}</p>}
-      <div className="mt-3">{children}</div>
+      <h3 className={primary ? "text-lg font-semibold" : "text-sm font-semibold"}>{title}</h3>
+      {hint && (
+        <p className={primary ? "mt-1 text-sm text-[var(--foreground-muted)]" : "mt-0.5 text-xs text-[var(--foreground-muted)]"}>
+          {hint}
+        </p>
+      )}
+      <div className={primary ? "mt-4" : "mt-3"}>{children}</div>
     </section>
   );
 }
@@ -119,134 +130,86 @@ function Select<T extends string | number>({
   );
 }
 
-export function SettingsPanel({ meta, settings, onChange, disabled }: SettingsPanelProps) {
+export function SettingsPanel({
+  meta,
+  settings,
+  onChange,
+  estimatedSizeBytes,
+  disabled,
+}: SettingsPanelProps) {
   const patch = (next: Partial<CompressionSettings>) => onChange({ ...settings, ...next });
-  const targetSizeId = useId();
   const crfId = useId();
+
+  const handleSizeChange = (bytes: number | null, unit: SizeUnit) => {
+    patch({ mode: "targetSize", targetSizeBytes: bytes, sizeUnit: unit });
+  };
 
   return (
     <div className="space-y-4">
-      {/* Way 1 — destination presets, the most prominent path. */}
-      <SectionCard
-        title="Where are you sending it?"
-        hint="Pick one and we'll size it to fit."
-        active={settings.mode === "preset"}
+      {/* The main way in: name a size. */}
+      <Card
+        title="How small does it need to be?"
+        hint={`It's ${formatBytes(meta.sizeBytes)} now. We'll land just under whatever you put here.`}
+        primary
+        active={settings.mode === "targetSize"}
       >
-        <div className="grid grid-cols-2 lg:grid-cols-3 gap-2">
-          {DESTINATION_PRESETS.map((preset) => {
-            const isActive = settings.mode === "preset" && settings.presetId === preset.id;
+        <TargetSizeField
+          valueBytes={settings.targetSizeBytes}
+          unit={settings.sizeUnit}
+          onChange={handleSizeChange}
+          disabled={disabled}
+        />
+      </Card>
+
+      {/* Secondary: no particular number in mind. */}
+      <Card
+        title="No particular size in mind?"
+        hint="Pick how hard to squeeze instead. Quicker, but the size isn't exact."
+        active={settings.mode === "quality"}
+      >
+        <div className="grid gap-2 sm:grid-cols-3">
+          {QUALITY_OPTIONS.map((option) => {
+            const isActive = settings.mode === "quality" && settings.quality === option.value;
             return (
               <button
-                key={preset.id}
+                key={option.value}
                 type="button"
                 disabled={disabled}
                 aria-pressed={isActive}
-                onClick={() => patch({ mode: "preset", presetId: preset.id })}
+                onClick={() => patch({ mode: "quality", quality: option.value })}
                 className={[
-                  "rounded-xl border px-3 py-3 text-left transition-colors disabled:opacity-50",
+                  "rounded-xl border px-3 py-2 text-left transition-colors disabled:opacity-50",
                   isActive
                     ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-foreground)]"
                     : "border-[var(--border)] bg-[var(--surface)] hover:border-[var(--accent)]",
                 ].join(" ")}
               >
-                <span className="block text-sm font-semibold">{preset.label}</span>
+                <span className="block text-sm font-medium">{option.label}</span>
                 <span
                   className={[
-                    "mt-0.5 block text-xs",
+                    "block text-xs",
                     isActive ? "opacity-90" : "text-[var(--foreground-muted)]",
                   ].join(" ")}
                 >
-                  {preset.description}
+                  {option.blurb}
                 </span>
               </button>
             );
           })}
         </div>
-      </SectionCard>
+      </Card>
 
-      <div className="grid gap-4 md:grid-cols-2">
-        {/* Way 2 — an exact size in MB. */}
-        <SectionCard
-          title="Or aim for an exact size"
-          hint="We'll land just under it."
-          active={settings.mode === "targetSize"}
-        >
-          <label htmlFor={targetSizeId} className="sr-only">
-            Target size in megabytes
-          </label>
-          <div className="flex items-center gap-2">
-            <input
-              id={targetSizeId}
-              type="number"
-              inputMode="decimal"
-              min={1}
-              step={1}
-              disabled={disabled}
-              value={settings.targetSizeMB ?? ""}
-              placeholder="25"
-              onChange={(event) => {
-                const raw = event.target.value;
-                const parsed = raw === "" ? null : Number(raw);
-                patch({
-                  mode: "targetSize",
-                  targetSizeMB: parsed != null && Number.isFinite(parsed) ? parsed : null,
-                });
-              }}
-              onFocus={() => patch({ mode: "targetSize" })}
-              className="w-28 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm disabled:opacity-50"
-            />
-            <span className="text-sm text-[var(--foreground-muted)]">MB</span>
-          </div>
-        </SectionCard>
-
-        {/* Way 3 — plain quality choice. */}
-        <SectionCard
-          title="Or just pick a quality"
-          hint="Fastest option — no exact size."
-          active={settings.mode === "quality"}
-        >
-          <div className="space-y-2">
-            {QUALITY_OPTIONS.map((option) => {
-              const isActive = settings.mode === "quality" && settings.quality === option.value;
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  disabled={disabled}
-                  aria-pressed={isActive}
-                  onClick={() => patch({ mode: "quality", quality: option.value })}
-                  className={[
-                    "w-full rounded-xl border px-3 py-2 text-left transition-colors disabled:opacity-50",
-                    isActive
-                      ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-foreground)]"
-                      : "border-[var(--border)] bg-[var(--surface)] hover:border-[var(--accent)]",
-                  ].join(" ")}
-                >
-                  <span className="block text-sm font-medium">{option.label}</span>
-                  <span
-                    className={[
-                      "block text-xs",
-                      isActive ? "opacity-90" : "text-[var(--foreground-muted)]",
-                    ].join(" ")}
-                  >
-                    {option.blurb}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </SectionCard>
-      </div>
-
-      <SectionCard title="Trim">
+      <Card title="Trim">
         <TrimControl
           durationSec={meta.durationSec}
           value={settings.trim}
           onChange={(trim) => patch({ trim })}
+          estimatedSizeBytes={estimatedSizeBytes}
+          disabled={disabled}
         />
-      </SectionCard>
+      </Card>
 
-      <SectionCard title="Picture and sound">
+      <Card title="Picture and sound">
         <div className="grid gap-3 sm:grid-cols-3">
           <Select
             label="Picture size"
@@ -270,7 +233,7 @@ export function SettingsPanel({ meta, settings, onChange, disabled }: SettingsPa
             onChange={(audioMode) => patch({ audioMode })}
           />
         </div>
-      </SectionCard>
+      </Card>
 
       <details className="rounded-2xl border border-[var(--border)] bg-[var(--surface)]">
         <summary className="cursor-pointer px-4 py-3 text-sm font-semibold sm:px-5">

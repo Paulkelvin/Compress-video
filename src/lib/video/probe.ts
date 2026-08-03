@@ -90,7 +90,12 @@ export function parseProbeJson(
   const audioStreamsRaw = streams.filter((s) => s.codec_type === "audio");
 
   if (!videoStream) {
-    throw new Error("No video stream found in this file.");
+    const audioOnly = audioStreamsRaw.length > 0;
+    throw new Error(
+      audioOnly
+        ? "This file only has sound in it — there's no video to compress."
+        : "We couldn't find any video in this file. It may not be a video, or it may be damaged.",
+    );
   }
 
   const durationSec =
@@ -130,6 +135,46 @@ export function parseProbeJson(
     hasAudio: audioStreams.length > 0,
     hasMultipleAudioTracks: audioStreams.length > 1,
   };
+}
+
+/**
+ * Video codecs this ffmpeg.wasm core can decode, confirmed by running
+ * `ffmpeg -decoders` against the shipped build (scripts/probe-codecs.mjs).
+ * HEVC is on the list, so iPhone footage decodes natively — as do ProRes and
+ * AV1. Anything absent should be named in the error rather than surfacing as
+ * an encode failure with no explanation.
+ */
+const DECODABLE_VIDEO_CODECS = new Set([
+  "h264",
+  "hevc",
+  "vp8",
+  "vp9",
+  "av1",
+  "mpeg4",
+  "prores",
+  "mpeg2video",
+  "mjpeg",
+  "theora",
+  "wmv3",
+  "vc1",
+]);
+
+/** Human-facing names for the formats people actually meet. */
+const CODEC_LABELS: Record<string, string> = {
+  hevc: "HEVC (H.265)",
+  h264: "H.264",
+  av1: "AV1",
+  prores: "Apple ProRes",
+  vp9: "VP9",
+  vp8: "VP8",
+};
+
+export function describeCodec(codecName: string): string {
+  return CODEC_LABELS[codecName] ?? codecName.toUpperCase();
+}
+
+export function isDecodableVideoCodec(codecName: string): boolean {
+  return DECODABLE_VIDEO_CODECS.has(codecName);
 }
 
 /** MP4/MOV-compatible audio codecs that are safe to stream-copy. */

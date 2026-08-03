@@ -1,13 +1,13 @@
 import {
+  ASSUMED_FPS,
   DEFAULT_AUDIO_KBPS,
-  REDUCED_AUDIO_KBPS,
   MIN_VIDEO_KBPS,
+  REDUCED_AUDIO_KBPS,
   calcTargetBitrateKbps,
   estimateSizeBytes,
   estimateVideoKbpsForCrf,
   sourceTotalKbps,
 } from "./bitrate";
-import { getPresetById } from "./presets";
 import { isAudioCopyCompatible } from "./probe";
 import { resolveThreadCount } from "./threads";
 import type { CompressionSettings, VideoCodec, VideoMeta } from "./types";
@@ -36,8 +36,18 @@ export interface ResolvedPlan {
   estimatedSizeBytes: number;
   /** The size limit being aimed at, when there is one. */
   targetSizeBytes: number | null;
-  /** True when the source already fits the chosen destination. */
+  /** The source already meets the requested size — nothing to do. */
   alreadyFitsTarget: boolean;
+  /**
+   * True when the output would carry the same content as the input: same
+   * span, same resolution, same frame rate, same audio. Only then is falling
+   * back to the original file a valid substitute for the encode — if the user
+   * asked for a trim or a resize, handing back the untouched original would
+   * silently discard what they asked for.
+   */
+  isContentPreserving: boolean;
+  /** Our best guess at whether this can produce a meaningfully smaller file. */
+  canReduce: boolean;
   possible: boolean;
   impossibleReason: string | null;
 }
@@ -58,17 +68,12 @@ const RESOLUTION_HEIGHT_MAP: Record<CompressionSettings["resolution"], number> =
   "480p": 480,
 };
 
-function resolveHeight(
-  requested: CompressionSettings["resolution"],
-  sourceHeight: number,
-  cap?: CompressionSettings["resolution"],
-): number {
-  let target = RESOLUTION_HEIGHT_MAP[requested];
-  if (cap) {
-    const capHeight = RESOLUTION_HEIGHT_MAP[cap];
-    if (target === 0 || target > capHeight) target = capHeight;
-  }
-  // Never upscale: if the source is already smaller than the target, keep it as-is.
+/** Below this much predicted saving, compressing isn't worth the wait. */
+const WORTHWHILE_REDUCTION = 0.97;
+
+function resolveHeight(requested: CompressionSettings["resolution"], sourceHeight: number): number {
+  const target = RESOLUTION_HEIGHT_MAP[requested];
+  // Never upscale: if the source is already smaller than the target, keep it.
   if (target > 0 && sourceHeight > 0 && target >= sourceHeight) return 0;
   return target;
 }
@@ -82,7 +87,22 @@ export function resolvePlan(meta: VideoMeta, settings: CompressionSettings): Res
   const presetSpeed = settings.advancedEnabled ? settings.advanced.presetSpeed : "veryfast";
 
   const forceCfr = meta.isVFR || settings.fps !== "original";
-  const targetFps = settings.fps === "original" ? null : settings.fps;
+
+  /**
+   * Converting to CFR without naming a rate lets ffmpeg fall back to
+   * `r_frame_rate`, which for Matroska/WebM is the millisecond *timebase* —
+   * 1000/1. The result is a genuine 1000fps output: still in sync, but with
+   * thirty times the frames it needs, which wrecks any attempt to hit a size.
+   * So whenever we normalise timestamps we also state the rate we want.
+   */
+  const targetFps =
+    settings.fps !== "original"
+      ? settings.fps
+      : forceCfr
+        ? meta.fps > 0
+          ? Math.round(meta.fps)
+          : ASSUMED_FPS
+        : null;
 
   let audioAction: AudioAction;
   let audioKbps: number | null = null;
@@ -104,14 +124,11 @@ export function resolvePlan(meta: VideoMeta, settings: CompressionSettings): Res
   let videoKbps: number | null = null;
   let possible = true;
   let impossibleReason: string | null = null;
-  let resolutionCap: CompressionSettings["resolution"] | undefined;
-  let targetSizeBytes: number | null = null;
 
   /**
    * Solving purely for a target size will happily pick a *higher* bitrate than
-   * the source when the file is already small — a 900 KB clip sent to a 16 MB
-   * destination would be re-encoded up to 16 MB. Nobody wants a compressor
-   * that makes files bigger, so the source's own bitrate is the ceiling.
+   * the source when the file is already small. Nobody wants a compressor that
+   * makes files bigger, so the source's own bitrate is the ceiling.
    */
   const sourceKbps = sourceTotalKbps(meta.sizeBytes, meta.durationSec);
   const capToSource = (kbps: number): number => {
@@ -120,66 +137,43 @@ export function resolvePlan(meta: VideoMeta, settings: CompressionSettings): Res
     return Math.min(kbps, Math.floor(sourceVideoKbps));
   };
 
+  const targetSizeBytes = settings.mode === "targetSize" ? settings.targetSizeBytes : null;
+
   if (settings.mode === "quality") {
     crf = settings.advancedEnabled ? settings.advanced.crf : QUALITY_CRF_MAP[settings.quality];
-  } else if (settings.mode === "targetSize") {
-    const targetSizeMB = settings.targetSizeMB ?? 0;
-    if (effectiveDurationSec <= 0) {
-      // Solving for a bitrate means dividing by the duration; without one we
-      // cannot aim at a size at all, though a quality-based encode still works.
-      possible = false;
-      impossibleReason = UNKNOWN_DURATION_REASON;
-    } else {
-      const bitratePlan = calcTargetBitrateKbps(
-        targetSizeMB,
-        effectiveDurationSec,
-        audioKbpsForSizing,
-      );
-      videoKbps = capToSource(Math.max(bitratePlan.videoKbps, 0));
-      targetSizeBytes = targetSizeMB * 1024 * 1024;
-      useTwoPass = true;
-      possible = bitratePlan.possible;
-      if (!possible) {
-        impossibleReason =
-          "That target size is too small for this video's length. Try trimming it shorter, or choose a bigger target.";
-      }
-    }
+  } else if (effectiveDurationSec <= 0) {
+    // Solving for a bitrate means dividing by the duration; without one we
+    // cannot aim at a size at all, though a quality-based encode still works.
+    possible = false;
+    impossibleReason = UNKNOWN_DURATION_REASON;
+  } else if (!targetSizeBytes || targetSizeBytes <= 0) {
+    possible = false;
+    impossibleReason = "Enter the size you need and we'll aim just under it.";
   } else {
-    const preset = settings.presetId ? getPresetById(settings.presetId) : undefined;
-    if (!preset) {
-      crf = QUALITY_CRF_MAP.balanced;
-    } else if (preset.kind === "size") {
-      if (effectiveDurationSec <= 0) {
-        possible = false;
-        impossibleReason = UNKNOWN_DURATION_REASON;
-      } else {
-        const bitratePlan = calcTargetBitrateKbps(
-          preset.targetSizeMB ?? 0,
-          effectiveDurationSec,
-          audioKbpsForSizing,
-        );
-        videoKbps = capToSource(Math.max(bitratePlan.videoKbps, 0));
-        targetSizeBytes = (preset.targetSizeMB ?? 0) * 1024 * 1024;
-        useTwoPass = true;
-        possible = bitratePlan.possible;
-        if (!possible) {
-          impossibleReason = `This video is too long to fit under ${preset.targetSizeMB} MB (${preset.label}) at a watchable quality. Try trimming it shorter.`;
-        }
-      }
-    } else {
-      videoKbps = capToSource(preset.videoKbps ?? 4000);
-      resolutionCap = preset.resolutionCap;
+    const bitratePlan = calcTargetBitrateKbps(
+      targetSizeBytes / (1024 * 1024),
+      effectiveDurationSec,
+      audioKbpsForSizing,
+    );
+    videoKbps = capToSource(Math.max(bitratePlan.videoKbps, 0));
+    useTwoPass = true;
+    possible = bitratePlan.possible;
+    if (!possible) {
+      impossibleReason =
+        "That size is too small for a video this long. Trimming it shorter, or dropping the picture size, will get you there.";
     }
   }
 
-  const height = resolveHeight(settings.resolution, meta.height, resolutionCap);
+  const height = resolveHeight(settings.resolution, meta.height);
 
   const estimatedSizeBytes =
     crf != null
       ? estimateSizeBytes(
           estimateVideoKbpsForCrf(
             crf,
-            height > 0 ? Math.round((height * (meta.width || 16)) / (meta.height || 9)) : meta.width || 1280,
+            height > 0
+              ? Math.round((height * (meta.width || 16)) / (meta.height || 9))
+              : meta.width || 1280,
             height > 0 ? height : meta.height || 720,
             targetFps ?? meta.fps,
           ),
@@ -188,8 +182,28 @@ export function resolvePlan(meta: VideoMeta, settings: CompressionSettings): Res
         )
       : estimateSizeBytes(videoKbps ?? 0, audioKbpsForSizing, effectiveDurationSec);
 
+  // Keyed off what the user asked for, not off the derived plan: normalising a
+  // variable frame rate is our own doing, and the original file is still the
+  // same video. Only a requested trim, resize, rate change or audio change
+  // makes the original an unacceptable substitute for the encode.
+  const isContentPreserving =
+    trim === null &&
+    settings.resolution === "original" &&
+    settings.fps === "original" &&
+    settings.audioMode === "keep";
+
+  const alreadyFitsTarget = targetSizeBytes != null && meta.sizeBytes <= targetSizeBytes;
+
+  // Only claim a reduction is impossible when the output would be the same
+  // content — a trim or a downscale shrinks a file regardless of what the
+  // bitrate maths predicts.
+  const canReduce =
+    !isContentPreserving ||
+    meta.sizeBytes <= 0 ||
+    estimatedSizeBytes < meta.sizeBytes * WORTHWHILE_REDUCTION;
+
   const baseName = meta.fileName.replace(/\.[^./]+$/, "") || "video";
-  const outputFileName = `${baseName}-compressed.${container}`;
+  const outputFileName = `${baseName}-smaller.${container}`;
 
   return {
     useTwoPass,
@@ -209,8 +223,26 @@ export function resolvePlan(meta: VideoMeta, settings: CompressionSettings): Res
     outputFileName,
     estimatedSizeBytes,
     targetSizeBytes,
-    alreadyFitsTarget: targetSizeBytes != null && meta.sizeBytes <= targetSizeBytes,
+    alreadyFitsTarget,
+    isContentPreserving,
+    canReduce,
     possible,
     impossibleReason,
   };
+}
+
+/**
+ * A sensible starting target for a freshly added file: about half its size,
+ * rounded to something a person would actually type. "470 KB" invites editing
+ * in a way "469.3 KB" does not.
+ */
+export function defaultTargetSizeBytes(sourceBytes: number): number {
+  const KB = 1024;
+  const MB = 1024 * KB;
+  if (sourceBytes <= 0) return 10 * MB;
+
+  const half = Math.max(sourceBytes / 2, 64 * KB);
+  if (half < MB) return Math.round(half / (10 * KB)) * 10 * KB;
+  if (half < 20 * MB) return Math.round(half / (0.5 * MB)) * 0.5 * MB;
+  return Math.round(half / MB) * MB;
 }
