@@ -92,7 +92,21 @@ function estimateBytesPerPixel(format: string, quality: number, isPhoto: boolean
 }
 
 export function resolveImagePlan(meta: ImageMeta, settings: ImageSettings): ResolvedImagePlan {
-  const format = resolveFormat(settings, meta);
+  let format = resolveFormat(settings, meta);
+
+  // PNG has no quality dial — oxipng only re-packs, it never re-quantises —
+  // so it can never be aimed at a byte target. When PNG was never actually
+  // chosen, only inherited from "keep original" because the source happens
+  // to be a PNG, forcing a choice onto someone who never made one is the
+  // wrong trade: reach for the recommended lossy format instead and explain
+  // it after the fact (ImageResultPanel's "saved as X rather than Y"),
+  // rather than blocking with an explanation upfront. An explicit PNG
+  // pick in Advanced settings is a real choice and is left alone.
+  const pngWasImplicit = settings.format === "keep" && format === "png";
+  if (pngWasImplicit && settings.mode === "targetSize") {
+    format = meta.recommendedFormat;
+  }
+
   const maxEdge = resolveMaxEdge(settings.maxDimension, meta);
 
   const scale = maxEdge > 0 ? maxEdge / Math.max(meta.width, meta.height) : 1;

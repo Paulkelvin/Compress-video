@@ -176,17 +176,17 @@ test.describe("image compression", () => {
     await expect(page.getByRole("button", { name: /^Compress$/ })).toBeVisible();
   });
 
-  test("a PNG photo blocking an exact size offers to switch format, not a dead end", async ({
+  test("a PNG photo with default settings auto-switches format to hit an exact size", async ({
     page,
   }) => {
     await page.goto("/");
 
     // PNG re-packs losslessly here — no quality dial — so it can never hit a
-    // byte target. Default mode is already "Exact size" and default fidelity
-    // is already "Keep it looking identical", so telling the user to switch
-    // fidelity (the old message) asks them to do something they've already
-    // done. This is the "no Compress button after uploading and specifying
-    // KB" report.
+    // byte target. Nobody chose PNG on this path; it's only there because
+    // "keep original" inherited it from the source file, so forcing a
+    // decision onto the user (even a one-click one) is the wrong trade. This
+    // is the "no Compress button after uploading and specifying KB" report —
+    // the fix is to just make it small, quietly.
     await generateAndDrop(page, "screenshot.png", {
       width: 1600,
       height: 1200,
@@ -195,6 +195,35 @@ test.describe("image compression", () => {
     });
     await expect(page.getByText("How small does it need to be?")).toBeVisible({ timeout: 60_000 });
 
+    await page.getByRole("button", { name: "KB", exact: true }).click();
+    await page.getByRole("spinbutton", { name: /Size you need/ }).fill("300");
+
+    // No dialog, no fix-it button to click — it should just work.
+    await expect(page.getByRole("button", { name: /^Switch to/ })).toHaveCount(0);
+    await page.getByRole("button", { name: /^Compress$/ }).click();
+    await expect(resultSummary(page)).toBeVisible({ timeout: 120_000 });
+
+    // Told afterward, not asked beforehand.
+    await expect(page.getByText(/Saved as JPEG rather than PNG/i)).toBeVisible();
+  });
+
+  test("choosing PNG explicitly for a size target still blocks, with a fix offered", async ({
+    page,
+  }) => {
+    await page.goto("/");
+
+    await generateAndDrop(page, "photo.jpg", {
+      width: 1600,
+      height: 1200,
+      kind: "photo",
+      type: "jpeg",
+      quality: 0.9,
+    });
+    await expect(page.getByText("How small does it need to be?")).toBeVisible({ timeout: 60_000 });
+
+    // An explicit choice, unlike PNG only ever being inherited from "keep
+    // original" — this one the app should not override on its own.
+    await page.getByLabel("Save as").selectOption("png");
     await page.getByRole("button", { name: "KB", exact: true }).click();
     await page.getByRole("spinbutton", { name: /Size you need/ }).fill("300");
 
