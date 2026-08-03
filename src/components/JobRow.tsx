@@ -35,11 +35,16 @@ export function JobRow({
     >
       <button type="button" onClick={onSelect} className="flex min-w-0 flex-1 items-center gap-3 text-left">
         <span className="relative block h-12 w-20 shrink-0 overflow-hidden rounded-lg bg-[var(--surface-muted)]">
-          {job.posterUrl ? (
-            // A plain img: this is a runtime-generated data URL, which the
-            // image optimiser can't process and doesn't need to.
+          {job.kind === "image" || job.posterUrl ? (
+            // A plain img: for video this is a runtime-generated data URL,
+            // and for a picture it's the file itself — the image optimiser
+            // can't process either and doesn't need to.
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={job.posterUrl} alt="" className="h-full w-full object-cover" />
+            <img
+              src={job.kind === "image" ? job.originalUrl : (job.posterUrl ?? undefined)}
+              alt=""
+              className="h-full w-full object-cover"
+            />
           ) : (
             <span className="flex h-full w-full items-center justify-center text-[var(--foreground-muted)]">
               <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5" fill="currentColor">

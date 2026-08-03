@@ -96,6 +96,9 @@ export function PixelPeep({ originalUrl, compressedUrl, width, height }: PixelPe
               startX: offset.x,
               startY: offset.y,
             };
+          } else {
+            draggingSplit.current = true;
+            updateSplitFromClientX(event.clientX);
           }
         }}
       >

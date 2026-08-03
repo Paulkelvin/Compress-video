@@ -137,7 +137,11 @@ export function resolveImagePlan(meta: ImageMeta, settings: ImageSettings): Reso
       (losslessRequested && format !== "png" ? 3 : 1),
   );
 
-  const alreadyFitsTarget = targetSizeBytes != null && meta.sizeBytes <= targetSizeBytes;
+  // Gated on maxEdge === 0 for the same reason the never-larger check in the
+  // worker is: a requested resize means the original is not a substitute for
+  // the output just because it already happens to be small enough.
+  const alreadyFitsTarget =
+    maxEdge === 0 && targetSizeBytes != null && meta.sizeBytes <= targetSizeBytes;
 
   // Resizing always shrinks a file, so only the same-pixels case can be futile.
   //

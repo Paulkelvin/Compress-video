@@ -32,6 +32,10 @@ type WorkerMessage =
 export class ImageEngine {
   #worker: Worker | null = null;
   #sequence = 0;
+  // Terminating a worker fires no message or error event for the request that
+  // was in flight, so without this a cancelled compress leaves its promise —
+  // and whatever awaits it — pending forever.
+  #pending = new Map<string, (error: Error) => void>();
 
   #ensureWorker(): Worker {
     if (!this.#worker) {
@@ -48,9 +52,14 @@ export class ImageEngine {
       const onMessage = (event: MessageEvent<WorkerMessage>) => {
         if (event.data.id !== id) return;
         worker.removeEventListener("message", onMessage);
+        this.#pending.delete(id);
         if (event.data.type === "error") reject(new Error(event.data.message));
         else resolve(event.data as T);
       };
+      this.#pending.set(id, (error) => {
+        worker.removeEventListener("message", onMessage);
+        reject(error);
+      });
       worker.addEventListener("message", onMessage);
       worker.postMessage({ ...payload, id });
     });
@@ -67,6 +76,9 @@ export class ImageEngine {
   /** Encoding can't be interrupted mid-frame, so cancelling means discarding
    * the worker; the next request starts a fresh one. */
   cancel(): void {
+    const pending = Array.from(this.#pending.values());
+    this.#pending.clear();
+    for (const reject of pending) reject(new Error("Cancelled"));
     this.#worker?.terminate();
     this.#worker = null;
   }

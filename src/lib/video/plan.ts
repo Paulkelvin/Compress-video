@@ -249,7 +249,11 @@ export function resolvePlan(meta: VideoMeta, settings: CompressionSettings): Res
     settings.fps === "original" &&
     settings.audioMode === "keep";
 
-  const alreadyFitsTarget = targetSizeBytes != null && meta.sizeBytes <= targetSizeBytes;
+  // Gated on isContentPreserving for the same reason the never-larger check is:
+  // if a trim, resize, rate change or audio change was asked for, the original
+  // is not a substitute for it just because it happens to already be small.
+  const alreadyFitsTarget =
+    isContentPreserving && targetSizeBytes != null && meta.sizeBytes <= targetSizeBytes;
 
   // Only claim a reduction is impossible when the output would be the same
   // content — a trim or a downscale shrinks a file regardless of what the

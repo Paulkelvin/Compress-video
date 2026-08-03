@@ -19,7 +19,7 @@ export type FidelityMode = "looksIdentical" | "identical";
 export interface ImageAdvancedSettings {
   /** Drop EXIF, colour profile and the rest to save a few KB. */
   stripMetadata: boolean;
-  /** JPEG chroma subsampling: 0 keeps full colour resolution (4:4:4). */
+  /** JPEG chroma subsampling: 1 keeps full colour resolution (4:4:4), 2 is standard 4:2:0. */
   chromaSubsample: number;
   /** AVIF effort, 0 slowest to 10 fastest. */
   avifSpeed: number;
