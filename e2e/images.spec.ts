@@ -281,4 +281,72 @@ test.describe("image compression", () => {
     await expect(page.getByRole("button", { name: /^two\.png/ })).toBeVisible();
     await expect(page.getByRole("button", { name: /Compress all 2/ })).toBeVisible();
   });
+
+  /**
+   * Every non-JPEG encoder in @jsquash picks a different wasm build at
+   * runtime depending on what the browser supports — SIMD for WebP, threads
+   * for AVIF and oxipng (PNG's optimiser) — and each of those builds needs
+   * extra files (a pthread .worker.js sidecar, a second wasm binary) beyond
+   * the one each package ships as its "main" file. Detection nearly always
+   * picks the fast build in a real browser, so a suite that only ever
+   * exercises JPEG never notices the fast build was never wired up: a real
+   * user gets "WebAssembly.Module doesn't parse at byte 0" the first time
+   * they touch anything but JPEG. These three complete a real encode in
+   * each of the formats that hit this, rather than only checking a
+   * recommendation banner as the tests above do.
+   */
+  test("a WebP encode actually completes, not just recommended", async ({ page }) => {
+    await page.goto("/");
+    await generateAndDrop(page, "screenshot.png", {
+      width: 1200,
+      height: 800,
+      kind: "graphic",
+      type: "png",
+    });
+    await expect(page.getByText("How small does it need to be?")).toBeVisible({ timeout: 60_000 });
+
+    await page.getByRole("button", { name: "KB", exact: true }).click();
+    await page.getByRole("spinbutton", { name: /Size you need/ }).fill("50");
+    await page.getByRole("button", { name: /^Compress$/ }).click();
+
+    await expect(resultSummary(page)).toBeVisible({ timeout: 60_000 });
+    expect(await resultSummary(page).innerText()).toMatch(/smaller/);
+  });
+
+  test("PNG's optimiser (oxipng) actually completes", async ({ page }) => {
+    await page.goto("/");
+    await generateAndDrop(page, "photo.png", {
+      width: 1200,
+      height: 800,
+      kind: "photo",
+      type: "png",
+    });
+    await expect(page.getByText("How small does it need to be?")).toBeVisible({ timeout: 60_000 });
+
+    // "No size in mind" for PNG goes straight to oxipng, no format switch.
+    await page.getByLabel("How to choose the size").selectOption("quality");
+    await page.getByRole("button", { name: /^Compress$/ }).click();
+
+    await expect(resultSummary(page)).toBeVisible({ timeout: 60_000 });
+    expect(await resultSummary(page).innerText()).toMatch(/smaller/);
+  });
+
+  test("an AVIF encode actually completes", async ({ page }) => {
+    await page.goto("/");
+    await generateAndDrop(page, "photo.jpg", {
+      width: 1200,
+      height: 800,
+      kind: "photo",
+      type: "jpeg",
+      quality: 0.9,
+    });
+    await expect(page.getByText("How small does it need to be?")).toBeVisible({ timeout: 60_000 });
+
+    await page.getByLabel("Save as").selectOption("avif");
+    await page.getByLabel("How to choose the size").selectOption("quality");
+    await page.getByRole("button", { name: /^Compress$/ }).click();
+
+    await expect(resultSummary(page)).toBeVisible({ timeout: 60_000 });
+    expect(await resultSummary(page).innerText()).toMatch(/smaller/);
+  });
 });

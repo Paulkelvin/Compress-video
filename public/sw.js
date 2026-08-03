@@ -10,7 +10,7 @@
  * dropped on activate.
  */
 
-const CACHE_VERSION = "shrink-a-video-v2";
+const CACHE_VERSION = "shrink-a-video-v3";
 
 /** The ffmpeg core is ~32MB, so it is fetched on first use rather than during
  * install — precaching it would stall the first load badly. */

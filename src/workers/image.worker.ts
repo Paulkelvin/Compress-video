@@ -11,12 +11,18 @@ import decodeJpeg, { init as initJpegDecode } from "@jsquash/jpeg/decode";
 import encodeJpeg, { init as initJpegEncode } from "@jsquash/jpeg/encode";
 import decodePng, { init as initPngDecode } from "@jsquash/png/decode";
 import encodePng, { init as initPngEncode } from "@jsquash/png/encode";
-import optimisePng, { init as initOxipng } from "@jsquash/oxipng/optimise";
 import decodeWebp, { init as initWebpDecode } from "@jsquash/webp/decode";
 import encodeWebp, { init as initWebpEncode } from "@jsquash/webp/encode";
 import decodeAvif, { init as initAvifDecode } from "@jsquash/avif/decode";
-import encodeAvif, { init as initAvifEncode } from "@jsquash/avif/encode";
 import resize, { initResize } from "@jsquash/resize";
+// Bypasses @jsquash's own multi-threaded/SIMD auto-detection for AVIF encode
+// and PNG optimisation — see single-threaded-codecs.ts for why.
+import {
+  encodeAvif,
+  initAvifEncode,
+  initOxipng,
+  optimisePng,
+} from "@/lib/image/single-threaded-codecs";
 
 import { analyseContent, recommendFormat } from "@/lib/image/detect";
 import {

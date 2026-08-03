@@ -22,6 +22,13 @@ const WASM_FILES = [
   "jpeg/codec/enc/mozjpeg_enc.wasm",
   "webp/codec/dec/webp_dec.wasm",
   "webp/codec/enc/webp_enc.wasm",
+  // The encoder picks between these two entirely different builds at
+  // runtime based on whether the browser supports SIMD (@jsquash/webp's
+  // encode.js `init()`, via `wasm-feature-detect`) — most modern browsers
+  // do, so leaving this one out breaks WebP encoding for most visitors
+  // while every test and manual check that happened to run on a
+  // non-SIMD path kept working.
+  "webp/codec/enc/webp_enc_simd.wasm",
   "avif/codec/dec/avif_dec.wasm",
   "avif/codec/enc/avif_enc.wasm",
   "png/codec/pkg/squoosh_png_bg.wasm",
