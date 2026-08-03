@@ -159,8 +159,30 @@ everything.
 
 ## Deploying
 
-Static export, no server functions. `vercel.json` carries the
-`Cross-Origin-Opener-Policy: same-origin` and
-`Cross-Origin-Embedder-Policy: require-corp` headers that `SharedArrayBuffer`
-requires; the equivalent block in `next.config.ts` covers `next dev`, since
-headers declared there don't apply to an export. Both must stay in sync.
+Static export, no server functions. Import the repo at
+[vercel.com/new](https://vercel.com/new) and accept the detected Next.js
+settings — `vercel.json` supplies everything else.
+
+The one thing that must be right is the headers. `SharedArrayBuffer` only
+exists on a cross-origin-isolated page, so `vercel.json` sets:
+
+```
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp
+```
+
+Without them every visitor sees "This browser can't run the compressor",
+whatever browser they are on. After the first deploy, confirm with:
+
+```bash
+curl -sI https://<your-deployment>/ | grep -i cross-origin
+```
+
+The same headers are declared in `next.config.ts` as well, because that is what
+`next dev` reads — headers set there do not apply to an `output: export` build,
+so the two files have to stay in sync.
+
+The 32MB ffmpeg core is not in git. `postinstall` copies it out of
+`node_modules`, and `prebuild` bundles the workers, so a clean clone builds
+correctly with nothing extra to configure. `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD`
+is set for the build so the test browsers aren't fetched during install.
