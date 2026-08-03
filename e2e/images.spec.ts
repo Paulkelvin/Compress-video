@@ -140,6 +140,42 @@ test.describe("image compression", () => {
     }
   });
 
+  test("typing a KB-sized number while the unit is still on MB offers a fix, not a dead end", async ({
+    page,
+  }) => {
+    await page.goto("/");
+
+    // Large enough that the default target lands on MB, the way a phone
+    // photo does — this is the "6MB photo, want it at 800KB" report.
+    await generateAndDrop(page, "big.jpg", {
+      width: 4200,
+      height: 3150,
+      kind: "photo",
+      type: "jpeg",
+      quality: 0.98,
+    });
+    await expect(page.getByText("How small does it need to be?")).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole("button", { name: "MB", exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    // Typed as if meaning KB, but the toggle was never switched off MB.
+    await page.getByRole("spinbutton", { name: /Size you need/ }).fill("800");
+
+    // No dead end: a named fix appears instead of a silent "already small
+    // enough" with no way to actually compress.
+    await expect(page.getByRole("button", { name: /^Compress$/ })).toHaveCount(0);
+    await page.getByRole("button", { name: "Use KB instead" }).click();
+
+    await expect(page.getByRole("button", { name: "KB", exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(page.getByRole("spinbutton", { name: /Size you need/ })).toHaveValue("800");
+    await expect(page.getByRole("button", { name: /^Compress$/ })).toBeVisible();
+  });
+
   test("an animated GIF is refused rather than flattened", async ({ page }) => {
     await page.goto("/");
 

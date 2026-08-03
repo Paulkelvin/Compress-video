@@ -5,6 +5,7 @@ import { TargetSizeField } from "./TargetSizeField";
 import { formatBytes } from "@/lib/format";
 import type { ResolvedImagePlan } from "@/lib/image/plan";
 import type { ImageMeta, ImageQuality, ImageSettings } from "@/lib/image/types";
+import { suggestUnitFix } from "@/lib/video/size-units";
 import type { SizeUnit } from "@/lib/video/types";
 
 interface ImageActionCardProps {
@@ -42,6 +43,11 @@ export function ImageActionCard({
     patch({ mode: "targetSize", targetSizeBytes: bytes, sizeUnit: unit });
 
   const canCompress = Boolean(plan?.possible && plan.canReduce && !plan.alreadyFitsTarget);
+
+  const unitFix =
+    settings.mode === "targetSize" && settings.targetSizeBytes != null
+      ? suggestUnitFix(settings.targetSizeBytes, settings.sizeUnit, meta.sizeBytes)
+      : null;
 
   return (
     <section className="rounded-2xl border-2 border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_5%,var(--surface))] p-4 sm:p-5">
@@ -116,7 +122,23 @@ export function ImageActionCard({
         <p className="mt-3 text-sm text-[var(--warning-fg)]">{plan.impossibleReason}</p>
       )}
 
-      {plan?.alreadyFitsTarget && (
+      {plan?.alreadyFitsTarget && unitFix && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2">
+          <p className="text-sm text-[var(--warning-fg)]">
+            <span className="font-semibold">That&apos;s bigger than the picture already is.</span>{" "}
+            Did you mean {formatBytes(unitFix.bytes)} instead of MB?
+          </p>
+          <button
+            type="button"
+            onClick={() => handleSizeChange(unitFix.bytes, unitFix.unit)}
+            className="rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-semibold text-[var(--accent-foreground)] hover:opacity-90"
+          >
+            Use KB instead
+          </button>
+        </div>
+      )}
+
+      {plan?.alreadyFitsTarget && !unitFix && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm">
             <span className="font-semibold">Already small enough.</span>{" "}

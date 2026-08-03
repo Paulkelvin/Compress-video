@@ -28,3 +28,28 @@ export function formatInUnit(bytes: number, unit: SizeUnit): string {
   const value = bytesToUnit(bytes, unit);
   return Number.isInteger(value) ? String(value) : value.toFixed(1);
 }
+
+/**
+ * Catches the most common way this field goes wrong: the number is left on
+ * MB after typing a value meant as KB — "800" for "800 KB" while the toggle
+ * is still on MB gives an 800 MB target, which is bigger than almost
+ * anything, silently turns into "already small enough", and hides the
+ * Compress button behind "Use it as it is" instead.
+ *
+ * The two units are exactly 1024x apart, a ratio real target sizes don't
+ * land on by coincidence, so when the target is bigger than the source *and*
+ * reading the same digits as KB would actually fit, this is almost certainly
+ * a unit slip rather than someone who really wants an 800 MB target.
+ */
+export function suggestUnitFix(
+  targetSizeBytes: number,
+  unit: SizeUnit,
+  sourceBytes: number,
+): { bytes: number; unit: SizeUnit } | null {
+  if (unit !== "MB" || targetSizeBytes < sourceBytes) return null;
+  // Reading the same digits as KB instead of MB divides the byte value by
+  // 1024, since N MB in bytes is 1024x what N KB in bytes is.
+  const correctedBytes = targetSizeBytes / BYTES_PER_KB;
+  if (correctedBytes >= sourceBytes) return null;
+  return { bytes: Math.round(correctedBytes), unit: "KB" };
+}

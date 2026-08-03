@@ -293,13 +293,49 @@ test.describe("browser video compressor", () => {
 
     await expect(page.getByText("Length")).toBeVisible({ timeout: 120_000 });
 
-    // Ask for far more room than the file needs.
-    await setTargetMb(page, 50);
+    // Ask for far more room than the file needs — large enough that even
+    // read as KB it would still dwarf the source, so this exercises "really
+    // already fits" rather than the "did you mean KB?" unit-mistake fix.
+    await setTargetMb(page, 2000);
 
     await expect(page.getByText(/already small enough/i)).toBeVisible();
     await expect(page.getByRole("button", { name: "Use it as it is" })).toBeVisible();
     // No invitation to do pointless work.
     await expect(page.getByRole("button", { name: /^Compress$/ })).toHaveCount(0);
+  });
+
+  test("typing a KB-sized number while the unit is still on MB offers a fix, not a dead end", async ({
+    page,
+  }) => {
+    await page.goto("/");
+
+    await generateAndDrop(page, "clip.webm", {
+      durationSec: 6,
+      width: 320,
+      height: 180,
+      withAudio: true,
+      jitter: false,
+    });
+    await expect(page.getByText("Length")).toBeVisible({ timeout: 120_000 });
+
+    // Typed as if meaning KB, but the toggle was never switched off MB. 300
+    // (as KB, after the fix) comfortably clears the video's own bitrate
+    // floor for this short a clip, unlike a number small enough to be
+    // impossible for video regardless of units.
+    await page.getByRole("button", { name: "MB", exact: true }).click();
+    await sizeField(page).fill("300");
+
+    // No dead end: a named fix appears instead of a silent "already small
+    // enough" with no way to actually compress.
+    await expect(page.getByRole("button", { name: /^Compress$/ })).toHaveCount(0);
+    await page.getByRole("button", { name: "Use KB instead" }).click();
+
+    await expect(page.getByRole("button", { name: "KB", exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(sizeField(page)).toHaveValue("300");
+    await expect(page.getByRole("button", { name: /^Compress$/ })).toBeVisible();
   });
 
   test("the result is never larger than the file that went in", async ({ page }) => {
