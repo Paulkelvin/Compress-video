@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ActionCard } from "@/components/ActionCard";
+import { CollapsibleSection } from "@/components/CollapsibleSection";
 import { ImageActionCard } from "@/components/ImageActionCard";
 import { ImageResultPanel } from "@/components/ImageResultPanel";
 import { ImageSettingsPanel } from "@/components/ImageSettingsPanel";
@@ -328,17 +329,24 @@ export default function Home() {
           </div>
         )}
 
+        {/*
+          Folded behind a toggle on a phone — the action card above already
+          does the whole job without these — and open by default with the
+          room a wider screen has to spare.
+        */}
         {selectedJob?.imageMeta && (
-          <ImageSettingsPanel
-            meta={selectedJob.imageMeta}
-            settings={imageSettings}
-            onChange={handleImageSettingsChange}
-            disabled={isRunning}
-          />
+          <CollapsibleSection title="More picture settings">
+            <ImageSettingsPanel
+              meta={selectedJob.imageMeta}
+              settings={imageSettings}
+              onChange={handleImageSettingsChange}
+              disabled={isRunning}
+            />
+          </CollapsibleSection>
         )}
 
         {selectedJob?.meta && (
-          <>
+          <CollapsibleSection title="Video details & more settings">
             <VideoInfoBar meta={selectedJob.meta} />
 
             <SettingsPanel
@@ -348,8 +356,7 @@ export default function Home() {
               estimatedSizeBytes={plan?.possible ? plan.estimatedSizeBytes : null}
               disabled={isRunning}
             />
-
-          </>
+          </CollapsibleSection>
         )}
 
         <div>
