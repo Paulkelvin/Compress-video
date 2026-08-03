@@ -39,6 +39,9 @@ yarn-error.log*
 # ffmpeg.wasm core (fetched from node_modules on postinstall, ~32MB)
 /public/ffmpeg/
 
+# jSquash codec wasm and the image worker bundle, both generated on install
+/public/codecs/
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

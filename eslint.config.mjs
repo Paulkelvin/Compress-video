@@ -15,6 +15,7 @@ const eslintConfig = defineConfig([
     // Generated at install/build time: the ffmpeg.wasm core and the worker
     // bundles built by scripts/build-workers.mjs.
     "public/ffmpeg/**",
+    "public/codecs/**",
     "test-results/**",
   ]),
 ]);

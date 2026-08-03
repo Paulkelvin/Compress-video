@@ -1,0 +1,189 @@
+import { expect, test, type ConsoleMessage, type Page } from "@playwright/test";
+import { makeImageInPage, makeAnimatedGifInPage, type MakeImageOptions } from "./fixtures/make-image";
+
+function resultSummary(page: Page) {
+  return page.getByTestId("result-summary");
+}
+
+function collectLogs(page: Page) {
+  const lines: string[] = [];
+  page.on("console", (message: ConsoleMessage) => lines.push(message.text()));
+  page.on("pageerror", (error) => lines.push(`PAGEERROR: ${error.message}`));
+  return lines;
+}
+
+/** Pulls a size in KB out of the "1.2 MB" / "948 KB" strings on screen. */
+function readKb(text: string): number {
+  const match = /([\d.]+)\s*(B|KB|MB)/.exec(text);
+  if (!match) return 0;
+  const value = Number(match[1]);
+  if (match[2] === "MB") return value * 1024;
+  if (match[2] === "B") return value / 1024;
+  return value;
+}
+
+async function generateAndDrop(page: Page, name: string, options: MakeImageOptions) {
+  const bytes = await page.evaluate(makeImageInPage, options);
+  expect(bytes.length, "fixture generator produced no data").toBeGreaterThan(500);
+  await page.setInputFiles('input[type="file"]', {
+    name,
+    mimeType: options.type === "png" ? "image/png" : "image/jpeg",
+    buffer: Buffer.from(bytes),
+  });
+  return bytes.length;
+}
+
+test.describe("image compression", () => {
+  test("a photo compresses and can be inspected side by side", async ({ page }) => {
+    const lines = collectLogs(page);
+    await page.goto("/");
+
+    await generateAndDrop(page, "holiday.jpg", {
+      width: 1600,
+      height: 1200,
+      kind: "photo",
+      type: "jpeg",
+      quality: 0.92,
+    });
+
+    await expect(page.getByText("How small does it need to be?")).toBeVisible({ timeout: 60_000 });
+
+    // The detector should call this a photo and suggest JPEG.
+    const probeLine = lines.find((line) => line.includes("[image]"));
+    expect(probeLine, "no probe line").toBeTruthy();
+    expect(probeLine).toContain("content=photo");
+
+    await page.getByRole("button", { name: /^Compress$/ }).click();
+    await expect(resultSummary(page)).toBeVisible({ timeout: 120_000 });
+
+    const summary = await resultSummary(page).innerText();
+    console.log("PHOTO:", summary);
+    expect(summary).toMatch(/smaller/);
+
+    // The pixel-peep view is what makes "no visible loss" checkable.
+    await expect(page.getByRole("button", { name: "4×" })).toBeVisible();
+    await expect(page.getByLabel("Before and after divider position")).toBeVisible();
+  });
+
+  test("a screenshot is recognised as a graphic and steered away from JPEG", async ({ page }) => {
+    const lines = collectLogs(page);
+    await page.goto("/");
+
+    await generateAndDrop(page, "screenshot.png", {
+      width: 1200,
+      height: 800,
+      kind: "graphic",
+      type: "png",
+    });
+
+    await expect(page.getByText("How small does it need to be?")).toBeVisible({ timeout: 60_000 });
+
+    const probeLine = lines.find((line) => line.includes("[image]"));
+    expect(probeLine).toContain("content=graphic");
+    // JPEG would put ringing around every letter, so it must not be the advice.
+    await expect(page.getByText(/screenshot or graphic/)).toBeVisible();
+  });
+
+  test("a typed target size is met", async ({ page }) => {
+    await page.goto("/");
+
+    await generateAndDrop(page, "big.jpg", {
+      width: 2000,
+      height: 1500,
+      kind: "photo",
+      type: "jpeg",
+      quality: 0.95,
+    });
+
+    await expect(page.getByText("How small does it need to be?")).toBeVisible({ timeout: 60_000 });
+
+    await page.getByRole("button", { name: "KB", exact: true }).click();
+    await page.getByRole("spinbutton", { name: /Size you need/ }).fill("150");
+    await page.getByRole("button", { name: /^Compress$/ }).click();
+
+    await expect(resultSummary(page)).toBeVisible({ timeout: 120_000 });
+    const summary = await resultSummary(page).innerText();
+    console.log("TARGET:", summary);
+
+    const outKb = readKb(summary.split("→")[1] ?? "");
+    expect(outKb).toBeLessThanOrEqual(150);
+  });
+
+  test("an already-small image is never made larger", async ({ page }) => {
+    await page.goto("/");
+
+    await generateAndDrop(page, "tiny.jpg", {
+      width: 120,
+      height: 90,
+      kind: "photo",
+      type: "jpeg",
+      quality: 0.4,
+    });
+
+    await expect(page.getByText("How small does it need to be?")).toBeVisible({ timeout: 60_000 });
+
+    // Aim below what is achievable so the encoder has to give up gracefully.
+    await page.getByRole("button", { name: "KB", exact: true }).click();
+    await page.getByRole("spinbutton", { name: /Size you need/ }).fill("1");
+
+    const compress = page.getByRole("button", { name: /^Compress$/ });
+    if (await compress.isVisible().catch(() => false)) {
+      await compress.click();
+      await expect(resultSummary(page)).toBeVisible({ timeout: 120_000 });
+      const summary = await resultSummary(page).innerText();
+      console.log("TINY:", summary);
+      expect(summary, "reported a bigger file").not.toMatch(/bigger/);
+    } else {
+      // Refusing outright is an equally correct outcome for an impossible ask.
+      await expect(page.getByTestId("no-reduction").or(page.getByText(/already small enough/i)))
+        .toBeVisible();
+    }
+  });
+
+  test("an animated GIF is refused rather than flattened", async ({ page }) => {
+    await page.goto("/");
+
+    const bytes = await page.evaluate(makeAnimatedGifInPage);
+    await page.setInputFiles('input[type="file"]', {
+      name: "animation.gif",
+      mimeType: "image/gif",
+      buffer: Buffer.from(bytes),
+    });
+
+    // Refused on sight rather than after the user has picked settings, and
+    // certainly rather than silently flattened to one frame.
+    await expect(page.getByText(/animated GIF/i)).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByText("How small does it need to be?")).toBeHidden();
+  });
+
+  test("a picture and a video can sit in the same queue", async ({ page }) => {
+    await page.goto("/");
+
+    await generateAndDrop(page, "one.jpg", {
+      width: 800,
+      height: 600,
+      kind: "photo",
+      type: "jpeg",
+      quality: 0.9,
+    });
+    await expect(page.getByText("How small does it need to be?")).toBeVisible({ timeout: 60_000 });
+
+    const bytes = await page.evaluate(makeImageInPage, {
+      width: 640,
+      height: 480,
+      kind: "photo",
+      type: "png",
+    } as MakeImageOptions);
+    await page.setInputFiles('input[type="file"]', {
+      name: "two.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(bytes),
+    });
+
+    // Both files appear in the one queue, each selectable. Anchored at the
+    // start of the name so the row's own "Remove one.jpg" button doesn't match.
+    await expect(page.getByRole("button", { name: /^one\.jpg/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^two\.png/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Compress all 2/ })).toBeVisible();
+  });
+});

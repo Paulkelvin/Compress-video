@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ImageEngine } from "@/lib/image/engine";
+import type { ImageMeta, ImageResult, ImageSettings } from "@/lib/image/types";
 import { CancelledError, CompressorEngine } from "@/lib/video/engine";
 import { measureDurationFromUrl } from "@/lib/video/measure-duration";
 import { capturePosterFromUrl } from "@/lib/video/thumbnail";
@@ -20,13 +22,19 @@ export type JobStatus =
   | "error"
   | "cancelled";
 
+/** Which pipeline a file goes down. Routed by type, not by extension. */
+export type MediaKind = "video" | "image";
+
 export interface Job {
   id: string;
+  kind: MediaKind;
   file: File;
   meta: VideoMeta | null;
+  imageMeta: ImageMeta | null;
   status: JobStatus;
   progress: EncodeProgress;
   result: EncodeResult | null;
+  imageResult: ImageResult | null;
   error: string | null;
   originalUrl: string;
   resultUrl: string | null;
@@ -45,6 +53,7 @@ export function useCompressor() {
   const [isRunning, setIsRunning] = useState(false);
 
   const engineRef = useRef<CompressorEngine | null>(null);
+  const imageEngineRef = useRef<ImageEngine | null>(null);
   // Object URLs are revoked on unmount; a ref keeps the cleanup effect from
   // re-running (and revoking live URLs) every time the job list changes.
   const objectUrlsRef = useRef(new Set<string>());
@@ -59,6 +68,11 @@ export function useCompressor() {
     return engineRef.current;
   }, []);
 
+  const getImageEngine = useCallback((): ImageEngine => {
+    imageEngineRef.current ??= new ImageEngine();
+    return imageEngineRef.current;
+  }, []);
+
   const trackUrl = useCallback((url: string) => {
     objectUrlsRef.current.add(url);
     return url;
@@ -69,6 +83,8 @@ export function useCompressor() {
     return () => {
       engineRef.current?.destroy();
       engineRef.current = null;
+      imageEngineRef.current?.destroy();
+      imageEngineRef.current = null;
       urls.forEach((url) => URL.revokeObjectURL(url));
       urls.clear();
     };
@@ -80,20 +96,27 @@ export function useCompressor() {
 
   const addFiles = useCallback(
     async (files: File[]) => {
-      const videoFiles = files.filter(
-        (file) =>
-          file.type.startsWith("video/") ||
-          /\.(mp4|mov|m4v|webm|mkv|avi|3gp|ts)$/i.test(file.name),
-      );
-      if (videoFiles.length === 0) return;
+      const accepted = files.flatMap<{ file: File; kind: MediaKind }>((file) => {
+        if (file.type.startsWith("video/") || /\.(mp4|mov|m4v|webm|mkv|avi|3gp|ts)$/i.test(file.name)) {
+          return [{ file, kind: "video" }];
+        }
+        if (file.type.startsWith("image/") || /\.(jpe?g|png|webp|avif|gif|bmp|heic|heif)$/i.test(file.name)) {
+          return [{ file, kind: "image" }];
+        }
+        return [];
+      });
+      if (accepted.length === 0) return;
 
-      const newJobs: Job[] = videoFiles.map((file) => ({
+      const newJobs: Job[] = accepted.map(({ file, kind }) => ({
         id: newId(),
+        kind,
         file,
         meta: null,
+        imageMeta: null,
         status: "probing",
         progress: { phase: "probing", fraction: 0, etaSec: null },
         result: null,
+        imageResult: null,
         error: null,
         originalUrl: trackUrl(URL.createObjectURL(file)),
         resultUrl: null,
@@ -106,6 +129,12 @@ export function useCompressor() {
       // collide inside it.
       for (const job of newJobs) {
         try {
+          if (job.kind === "image") {
+            const imageMeta = await getImageEngine().probe(job.file);
+            updateJob(job.id, { imageMeta, status: "ready", progress: IDLE_PROGRESS });
+            continue;
+          }
+
           const meta = await getEngine().probe(job.file);
           if (!meta.durationIsReliable) {
             // The container carried no duration — ask the browser's demuxer
@@ -134,7 +163,7 @@ export function useCompressor() {
         }
       }
     },
-    [getEngine, trackUrl, updateJob],
+    [getEngine, getImageEngine, trackUrl, updateJob],
   );
 
   /**
@@ -143,10 +172,14 @@ export function useCompressor() {
    * already produced for the rest of the batch.
    */
   const compressAll = useCallback(
-    async (settings: CompressionSettings, onlyJobIds?: string[]) => {
+    async (
+      settings: CompressionSettings,
+      imageSettings: ImageSettings,
+      onlyJobIds?: string[],
+    ) => {
       const targets = jobs.filter(
         (job) =>
-          job.meta !== null &&
+          (job.meta !== null || job.imageMeta !== null) &&
           job.status !== "running" &&
           (onlyJobIds === undefined || onlyJobIds.includes(job.id)),
       );
@@ -172,6 +205,7 @@ export function useCompressor() {
                 status: "queued",
                 error: null,
                 result: null,
+                imageResult: null,
                 resultUrl: null,
                 progress: IDLE_PROGRESS,
               }
@@ -183,10 +217,36 @@ export function useCompressor() {
       // take the tab down with them.
       for (const job of targets) {
         if (cancelledRef.current) break;
-        if (!job.meta) continue;
 
         updateJob(job.id, { status: "running" });
         try {
+          if (job.kind === "image") {
+            if (!job.imageMeta) continue;
+            const output = await getImageEngine().compress(job.file, job.imageMeta, imageSettings);
+            const blob = new Blob([output.data as BlobPart], { type: output.mimeType });
+            const imageResult: ImageResult = {
+              blob,
+              fileName: output.fileName,
+              mimeType: output.mimeType,
+              sizeBytes: blob.size,
+              width: output.width,
+              height: output.height,
+              format: output.format,
+              keptOriginal: output.keptOriginal,
+              iccDropped: output.iccDropped,
+              attempts: output.attempts,
+              encodeMs: output.encodeMs,
+            };
+            updateJob(job.id, {
+              status: "done",
+              imageResult,
+              resultUrl: trackUrl(URL.createObjectURL(blob)),
+              progress: { phase: "done", fraction: 1, etaSec: 0 },
+            });
+            continue;
+          }
+
+          if (!job.meta) continue;
           const output = await getEngine().compress(job.file, job.meta, settings, (update) => {
             updateJob(job.id, {
               progress: {
@@ -236,12 +296,14 @@ export function useCompressor() {
       );
       setIsRunning(false);
     },
-    [jobs, getEngine, trackUrl, updateJob],
+    [jobs, getEngine, getImageEngine, trackUrl, updateJob],
   );
 
   const cancel = useCallback(() => {
     cancelledRef.current = true;
     engineRef.current?.cancel();
+    imageEngineRef.current?.cancel();
+    imageEngineRef.current = null;
     // The engine's core worker is gone; the next run builds a fresh one.
     engineRef.current = null;
     setJobs((current) =>

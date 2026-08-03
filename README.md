@@ -1,14 +1,18 @@
 # Shrink a video
 
-A video compressor that runs entirely in the browser. Files never leave the
-device — there is no backend, no upload, no account, and no watermark.
+A video and picture compressor that runs entirely in the browser. Files never
+leave the device — there is no backend, no upload, no account, and no
+watermark.
 
-Built with Next.js (App Router, static export), ffmpeg.wasm, and Tailwind.
+Built with Next.js (App Router, static export), ffmpeg.wasm, jSquash, and
+Tailwind. Drop in either kind of file: the queue routes videos to ffmpeg and
+pictures to the codec workers, and everything else — the size field, the
+never-larger rule, the zip, offline — is shared.
 
 ## Running it
 
 ```bash
-npm install     # also copies the ffmpeg.wasm core into public/ffmpeg
+npm install     # also copies the ffmpeg.wasm core and the image codecs into public/
 npm run dev     # http://localhost:3000
 ```
 
@@ -41,6 +45,89 @@ Two rules keep the tool honest about what it can do:
   not a substitute for it, however small it is.
 - **If the file already meets the target, it doesn't offer to compress.** It
   says so and offers to save or share the file as it stands.
+
+## Pictures
+
+The same two rules apply, and the same size field. What differs is the
+vocabulary.
+
+**"Lossless" is a trap word.** It means two different things that are an order
+of magnitude apart in what they save, and people asking for it almost always
+mean the second:
+
+- *Truly lossless* — every pixel identical, byte-for-byte recoverable. Saves
+  5–25%. Offered as **"Exactly the same pixels (smaller savings)"**.
+- *Perceptually lossless* — indistinguishable at 100% zoom, but the bytes are
+  gone. Saves 50–80%. Offered as **"Keep it looking identical"**, and it is the
+  default.
+
+Neither word appears in the interface. Someone compressing a holiday photo
+should not have to learn a compression-theory term to get the outcome they
+already have in mind, and the honest translation is shorter than the jargon
+anyway.
+
+Typical results at the default, measured by `scripts/probe-image-codecs.mjs`:
+
+| | in | out | time |
+|---|---|---|---|
+| 12 MP photo (4000×3000) | 3.5 MB | 849 KB (**76% smaller**) | 2.4s encode, 0.4s probe |
+| 2000×1500 photo, asked for 200 KB | 1.3 MB | 187 KB, in 6 attempts | 2.9s |
+| 64×64 already-optimised JPEG | 916 B | 916 B, original returned | — |
+
+### The three things that go wrong
+
+**EXIF orientation.** A phone photo is stored landscape with a tag saying
+"rotate me". Decode it, re-encode it, and drop the tag and you have silently
+rotated someone's picture. Every source is decoded to raw pixels, the rotation
+is applied to those pixels (`src/lib/image/orientation.ts`, all eight EXIF
+values), and the tag written back out is reset to 1 so nothing rotates it
+twice.
+
+jSquash's `preserveOrientation` option is inverted from how it reads —
+measured, not assumed: `true` makes the *decoder* apply the rotation for you.
+Passing `true` and then rotating gives you a doubly-rotated image. The decode
+path passes `false` and does the work itself, so one code path covers every
+format including the ones the browser decodes.
+
+**ICC colour profiles.** A Display-P3 photo reinterpreted as sRGB looks
+washed out, and the difference is obvious side by side. The source profile is
+extracted and re-injected: JPEG as `APP2` segments (chunked at 65 519 bytes, in
+the order the spec requires), WebP by rewriting the file into extended `VP8X`
+form with an `ICCP` chunk. Verified byte-identical in and out. AVIF here can't
+carry one, so choosing AVIF for a profiled photo says so rather than shifting
+the colours quietly.
+
+**Format choice.** JPEG puts ringing around every letter of a screenshot; PNG
+on a photograph is several times larger than it needs to be. Content is
+classified by how often neighbouring pixels are *exactly* equal
+(`src/lib/image/detect.ts`) — high for screenshots and drawings, near zero for
+anything from a sensor, where noise means no two adjacent pixels match. Edge
+density was tried first and is useless for this: photographic grain reads as
+edges everywhere. The detected answer becomes a recommendation with a reason
+attached, never a silent substitution.
+
+### Hitting a size
+
+There is no formula that maps quality to file size — output depends on the
+picture, not the pixel count. So the encoder binary-searches quality between 30
+and 96, keeping the highest quality that lands under the target, in at most
+seven attempts (six is typical). At 2–3 MP an attempt is a couple of hundred
+milliseconds, so the search is imperceptible and beats any estimate.
+
+Before encoding, the number shown is the target itself rather than a guess,
+because that is what the search aims at.
+
+**Animated GIFs are refused at the point they are added**, not after settings
+have been chosen. Every codec here would flatten one to a single frame, and
+doing that silently is the worst available outcome.
+
+### Pixel-peeping
+
+"It looks identical" is a claim, so the result view makes it checkable: a
+draggable split down the middle with before on one side and after on the other,
+zoom to 1× / 2× / 4× / 8× with nearest-neighbour sampling above 1×, and
+drag-to-pan. The divider is a real range input underneath, so it works from the
+keyboard and reads correctly to a screen reader.
 
 ## Speed
 

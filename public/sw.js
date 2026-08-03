@@ -10,7 +10,7 @@
  * dropped on activate.
  */
 
-const CACHE_VERSION = "shrink-a-video-v1";
+const CACHE_VERSION = "shrink-a-video-v2";
 
 /** The ffmpeg core is ~32MB, so it is fetched on first use rather than during
  * install — precaching it would stall the first load badly. */
@@ -49,7 +49,12 @@ function isCacheable(request) {
 
 /** Immutable, content-addressed, or huge: serve from cache when we have it. */
 function isCacheFirst(url) {
-  return url.pathname.startsWith("/ffmpeg/") || url.pathname.startsWith("/_next/static/");
+  return (
+    url.pathname.startsWith("/ffmpeg/") ||
+    // The image codecs, same reasoning: immutable and worth having offline.
+    url.pathname.startsWith("/codecs/") ||
+    url.pathname.startsWith("/_next/static/")
+  );
 }
 
 self.addEventListener("fetch", (event) => {

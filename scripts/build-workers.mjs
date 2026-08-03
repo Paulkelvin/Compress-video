@@ -55,6 +55,19 @@ async function main() {
     outfile: path.join(outDir, "ffmpeg-esm.js"),
   });
   console.log("[build-workers] built ffmpeg-esm.js");
+
+  // The image worker, with the jSquash codecs bundled in. Their wasm is not
+  // bundled — it is copied to public/codecs and located at runtime, so the
+  // bundler never gets a chance to bake in a path that is wrong in the browser.
+  await build({
+    ...shared,
+    entryPoints: [path.join(root, "src", "workers", "image.worker.ts")],
+    outfile: path.join(root, "public", "codecs", "image.worker.js"),
+    tsconfig: path.join(root, "tsconfig.json"),
+    loader: { ".wasm": "file" },
+    external: ["*.wasm"],
+  });
+  console.log("[build-workers] built image.worker.js");
 }
 
 main().catch((error) => {

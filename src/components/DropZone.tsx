@@ -49,9 +49,9 @@ export function DropZone({ onFiles, compact = false, disabled = false }: DropZon
       <input
         ref={inputRef}
         type="file"
-        accept="video/*,.mkv,.mov,.m4v,.3gp,.ts"
+        accept="video/*,image/*,.mkv,.mov,.m4v,.3gp,.ts,.heic,.heif"
         multiple
-        aria-label="Choose videos to compress"
+        aria-label="Choose videos or pictures to compress"
         className="sr-only"
         disabled={disabled}
         onChange={(event) => {
@@ -85,7 +85,7 @@ export function DropZone({ onFiles, compact = false, disabled = false }: DropZon
 
         {!compact && (
           <div>
-            <p className="text-xl sm:text-2xl font-semibold">Drop a video here</p>
+            <p className="text-xl sm:text-2xl font-semibold">Drop a video or picture here</p>
             <p className="mt-1 text-sm text-[var(--foreground-muted)]">
               Or choose one from your device. It never leaves your phone or computer.
             </p>
@@ -102,7 +102,7 @@ export function DropZone({ onFiles, compact = false, disabled = false }: DropZon
               : "mt-1 rounded-xl bg-[var(--accent)] px-5 py-2.5 text-sm font-semibold text-[var(--accent-foreground)] hover:opacity-90 disabled:opacity-50"
           }
         >
-          {compact ? "+ Add another video" : "Choose a video"}
+          {compact ? "+ Add another file" : "Choose a file"}
         </button>
       </div>
     </div>

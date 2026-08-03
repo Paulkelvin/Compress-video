@@ -94,7 +94,7 @@ test.describe("browser video compressor", () => {
   test("the first screen is only the drop zone", async ({ page }) => {
     await page.goto("/");
 
-    await expect(page.getByRole("button", { name: "Choose a video" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Choose a file" })).toBeVisible();
     // Nothing to configure until there is something to configure.
     await expect(page.getByText("How small does it need to be?")).toHaveCount(0);
     await expect(page.getByText("Advanced")).toHaveCount(0);
