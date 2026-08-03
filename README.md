@@ -42,6 +42,32 @@ Two rules keep the tool honest about what it can do:
 - **If the file already meets the target, it doesn't offer to compress.** It
   says so and offers to save or share the file as it stands.
 
+## Speed
+
+Two things do most of the work, and neither costs quality:
+
+- **The picture is scaled to suit the bitrate.** At a fixed target size, 720p
+  genuinely looks better than 1080p — the same bits spread over 44% as many
+  pixels — and fewer pixels is proportionally less encoding. "Automatic" picks
+  the largest rung on the ladder that still has enough bits per pixel to hold
+  up (`chooseAutoHeight` in `plan.ts`).
+- **One pass by default.** Two passes cost roughly double the time to gain a
+  few percent of size accuracy, so the single pass aims a little lower (a 10%
+  margin rather than 4%) and gets there in half the time. "Most accurate size"
+  under Speed restores two-pass.
+
+Measured on a 720p 10-second clip (`scripts/benchmark.mjs`):
+
+| | time | output |
+|---|---|---|
+| two passes, source resolution | 17.3s | 1311 KB |
+| one pass, source resolution | 11.8s | 1135 KB |
+| one pass, scaled to 480p | **8.3s** | 1093 KB |
+
+Beyond that, encoding speed is bounded by ffmpeg.wasm itself, which runs a few
+times slower than native ffmpeg. Trimming and dropping the picture size are the
+two levers with real headroom left.
+
 ## Keeping audio in sync
 
 This is the requirement the whole thing is judged on. Phone recordings, screen
@@ -68,6 +94,16 @@ of the video.
   `[sync] … drift=…ms`.
 - The result screen has a **"Jump to the end"** control, because drift is
   invisible in the first ten seconds and obvious in the last ten.
+- Both streams end together (`-shortest`). Rounding video to whole frames while
+  audio keeps its own length leaves tails up to ~130ms apart — enough to trip
+  the drift check on a file that plays in sync throughout.
+
+**Only one preview player is ever audible.** Playing both at once means hearing
+the same audio twice a few milliseconds apart, which sounds like an echo and is
+easily mistaken for the compression having damaged the sound. The players also
+release their sources on unmount: a `<video>` that has played claims the OS
+"now playing" slot, and on iOS it otherwise lingers in Control Centre with the
+page title, reopening the tab when tapped.
 
 ## Notes on ffmpeg.wasm
 

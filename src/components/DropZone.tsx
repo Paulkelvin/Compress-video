@@ -37,7 +37,9 @@ export function DropZone({ onFiles, compact = false, disabled = false }: DropZon
       onDrop={handleDrop}
       className={[
         "rounded-2xl border-2 border-dashed transition-colors",
-        compact ? "p-6" : "p-10 sm:p-16",
+        // Compact is a slim row, not a panel: once a video is loaded this is a
+        // secondary action, and a tall box here pushes Compress off screen.
+        compact ? "p-2" : "p-10 sm:p-16",
         isDragging
           ? "border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_8%,transparent)]"
           : "border-[var(--border)] bg-[var(--surface-muted)]",
@@ -60,7 +62,13 @@ export function DropZone({ onFiles, compact = false, disabled = false }: DropZon
         }}
       />
 
-      <div className="flex flex-col items-center text-center gap-3">
+      <div
+        className={
+          compact
+            ? "flex items-center justify-center"
+            : "flex flex-col items-center text-center gap-3"
+        }
+      >
         {!compact && (
           <svg
             aria-hidden="true"
@@ -75,24 +83,26 @@ export function DropZone({ onFiles, compact = false, disabled = false }: DropZon
           </svg>
         )}
 
-        <div>
-          <p className={compact ? "text-base font-medium" : "text-xl sm:text-2xl font-semibold"}>
-            {compact ? "Add another video" : "Drop a video here"}
-          </p>
-          <p className="mt-1 text-sm text-[var(--foreground-muted)]">
-            {compact
-              ? "Videos are added to the queue below"
-              : "Or choose one from your device. It never leaves your phone or computer."}
-          </p>
-        </div>
+        {!compact && (
+          <div>
+            <p className="text-xl sm:text-2xl font-semibold">Drop a video here</p>
+            <p className="mt-1 text-sm text-[var(--foreground-muted)]">
+              Or choose one from your device. It never leaves your phone or computer.
+            </p>
+          </div>
+        )}
 
         <button
           type="button"
           onClick={openPicker}
           disabled={disabled}
-          className="mt-1 rounded-xl bg-[var(--accent)] px-5 py-2.5 text-sm font-semibold text-[var(--accent-foreground)] hover:opacity-90 disabled:opacity-50"
+          className={
+            compact
+              ? "w-full rounded-xl px-4 py-2 text-sm font-medium text-[var(--accent)] hover:bg-[var(--surface)] disabled:opacity-50"
+              : "mt-1 rounded-xl bg-[var(--accent)] px-5 py-2.5 text-sm font-semibold text-[var(--accent-foreground)] hover:opacity-90 disabled:opacity-50"
+          }
         >
-          Choose a video
+          {compact ? "+ Add another video" : "Choose a video"}
         </button>
       </div>
     </div>

@@ -14,10 +14,11 @@ const STORAGE_KEY = "shrink-a-video.settings.v1";
 
 export const BASE_SETTINGS: CompressionSettings = {
   mode: "targetSize",
+  speed: "fast",
   targetSizeBytes: null,
   sizeUnit: "MB",
   quality: "balanced",
-  resolution: "original",
+  resolution: "auto",
   fps: "original",
   audioMode: "keep",
   trim: null,

@@ -1,4 +1,4 @@
-export type ResolutionOption = "original" | "1080p" | "720p" | "480p";
+export type ResolutionOption = "auto" | "original" | "1080p" | "720p" | "480p";
 export type FpsOption = "original" | 30 | 24;
 export type AudioMode = "keep" | "reduce" | "remove";
 export type QualityLevel = "light" | "balanced" | "maximum";
@@ -46,8 +46,12 @@ export interface AdvancedSettings {
   presetSpeed: string;
 }
 
+export type SpeedPreference = "fast" | "quality";
+
 export interface CompressionSettings {
   mode: CompressionMode;
+  /** How much encoder time to spend. "fast" is the default; see plan.ts. */
+  speed: SpeedPreference;
   /** The size the user is aiming for, in bytes. Stored in bytes rather than in
    * whichever unit is on screen so the two can't drift apart. */
   targetSizeBytes: number | null;

@@ -59,6 +59,7 @@ for (const { name, options } of viewports) {
   // A target the fixture can actually beat, so the flow reaches a result.
   await page.getByRole("button", { name: "KB", exact: true }).click();
   await page.getByRole("spinbutton", { name: /Size you need/ }).fill("300");
+  await page.screenshot({ path: `${outDir}${name}-2b-action.png` });
   await page.getByRole("button", { name: /^Compress$/ }).click();
   await page.waitForTimeout(2500);
   await page.screenshot({ path: `${outDir}${name}-3-progress.png`, fullPage: true });

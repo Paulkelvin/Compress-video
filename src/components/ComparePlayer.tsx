@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { formatDuration } from "@/lib/format";
 
 interface ComparePlayerProps {
@@ -26,6 +26,14 @@ export function ComparePlayer({
   const compressedRef = useRef<HTMLVideoElement>(null);
   const [linked, setLinked] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
+  /**
+   * Exactly one player is ever audible. Playing both at once means hearing the
+   * same audio twice a few milliseconds apart, which sounds like an echo or a
+   * phasing artefact — easily mistaken for the compression having damaged the
+   * sound. The compressed one is audible by default, since that is the file
+   * being checked.
+   */
+  const [audibleSide, setAudibleSide] = useState<"before" | "after">("after");
   // Guards against the seek we trigger on one player echoing back into the other.
   const syncingRef = useRef(false);
 
@@ -78,17 +86,44 @@ export function ComparePlayer({
     playBoth();
   }, [durationSec, seekBoth, playBoth]);
 
+  /**
+   * Release the media when this view goes away.
+   *
+   * A <video> that has played claims the OS "now playing" slot — on iOS it
+   * turns up in Control Centre with the page title, and tapping it reopens the
+   * tab. Pausing alone doesn't clear it; the element has to let go of its
+   * source. Clearing the Media Session on the way out stops a stale entry
+   * lingering after the user has moved on.
+   */
+  useEffect(() => {
+    const players = [originalRef.current, compressedRef.current];
+    return () => {
+      for (const video of players) {
+        if (!video) continue;
+        video.pause();
+        video.removeAttribute("src");
+        video.load();
+      }
+      if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
+        navigator.mediaSession.playbackState = "none";
+        navigator.mediaSession.metadata = null;
+      }
+    };
+  }, []);
+
   return (
     <div className="space-y-4">
       <div className="grid gap-4 sm:grid-cols-2">
         <figure className="space-y-2">
           <figcaption className="text-xs font-medium text-[var(--foreground-muted)]">
-            Before
+            Before {audibleSide === "before" && <span aria-hidden="true">🔊</span>}
           </figcaption>
           <video
             ref={originalRef}
             src={originalUrl}
             poster={posterUrl ?? undefined}
+            muted={audibleSide !== "before"}
+            disableRemotePlayback
             controls
             playsInline
             preload="metadata"
@@ -101,12 +136,14 @@ export function ComparePlayer({
 
         <figure className="space-y-2">
           <figcaption className="text-xs font-medium text-[var(--foreground-muted)]">
-            After
+            After {audibleSide === "after" && <span aria-hidden="true">🔊</span>}
           </figcaption>
           <video
             ref={compressedRef}
             src={compressedUrl}
             poster={posterUrl ?? undefined}
+            muted={audibleSide !== "after"}
+            disableRemotePlayback
             controls
             playsInline
             preload="metadata"
@@ -146,6 +183,14 @@ export function ComparePlayer({
           className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm font-medium hover:border-[var(--accent)]"
         >
           Pause
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setAudibleSide((side) => (side === "after" ? "before" : "after"))}
+          className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm font-medium hover:border-[var(--accent)]"
+        >
+          {audibleSide === "after" ? "Hearing the compressed one" : "Hearing the original"}
         </button>
 
         <label className="ml-auto flex items-center gap-2 text-sm text-[var(--foreground-muted)]">

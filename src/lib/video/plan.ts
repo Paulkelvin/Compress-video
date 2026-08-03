@@ -62,11 +62,59 @@ const QUALITY_CRF_MAP: Record<CompressionSettings["quality"], number> = {
 };
 
 const RESOLUTION_HEIGHT_MAP: Record<CompressionSettings["resolution"], number> = {
+  auto: 0,
   original: 0,
   "1080p": 1080,
   "720p": 720,
   "480p": 480,
 };
+
+/** Largest to smallest — auto picks the first that has enough bits to spare. */
+const RESOLUTION_LADDER = [1080, 720, 480, 360];
+
+/**
+ * Bits per pixel below which H.264 starts to visibly fall apart: blocking in
+ * flat areas, smeared motion. Above it, more pixels are worth having.
+ */
+const ACCEPTABLE_BPP = 0.07;
+
+/**
+ * Picks the resolution to encode at for a given video bitrate.
+ *
+ * Shrinking the picture when the bitrate is tight is not a compromise, it is
+ * the correct call twice over: 720p at 1.8 Mbps genuinely looks better than
+ * 1080p at 1.8 Mbps, because the same bits are spread over 44% as many pixels.
+ * And half the pixels is roughly half the encoding work, which is where most
+ * of the wait goes.
+ */
+export function chooseAutoHeight(
+  videoKbps: number,
+  sourceWidth: number,
+  sourceHeight: number,
+  fps: number,
+): number {
+  if (videoKbps <= 0 || sourceHeight <= 0 || sourceWidth <= 0) return 0;
+  const effectiveFps = fps > 0 ? fps : ASSUMED_FPS;
+  const aspect = sourceWidth / sourceHeight;
+
+  for (const height of RESOLUTION_LADDER) {
+    // Never upscale, and never bother re-scaling to something near the source.
+    if (height >= sourceHeight) continue;
+    const pixels = height * height * aspect;
+    if ((videoKbps * 1000) / (pixels * effectiveFps) >= ACCEPTABLE_BPP) return height;
+  }
+
+  const sourcePixels = sourceWidth * sourceHeight;
+  const sourceBpp = (videoKbps * 1000) / (sourcePixels * effectiveFps);
+  // Source resolution is fine on its own terms, or the target is so tight that
+  // even the smallest rung is starved — in which case shrink as far as we go.
+  if (sourceBpp >= ACCEPTABLE_BPP) return 0;
+  const smallest = RESOLUTION_LADDER[RESOLUTION_LADDER.length - 1];
+  return smallest < sourceHeight ? smallest : 0;
+}
+
+/** Single-pass rate control overshoots more than two-pass, so it aims lower. */
+const FAST_SAFETY_MARGIN = 0.1;
 
 /** Below this much predicted saving, compressing isn't worth the wait. */
 const WORTHWHILE_REDUCTION = 0.97;
@@ -150,13 +198,17 @@ export function resolvePlan(meta: VideoMeta, settings: CompressionSettings): Res
     possible = false;
     impossibleReason = "Enter the size you need and we'll aim just under it.";
   } else {
+    // A single pass leaves the encoder guessing where to spend bits, so it
+    // lands less precisely on the target; the wider margin buys that back.
+    // Two passes cost roughly double the time for a few percent of accuracy.
     const bitratePlan = calcTargetBitrateKbps(
       targetSizeBytes / (1024 * 1024),
       effectiveDurationSec,
       audioKbpsForSizing,
+      settings.speed === "fast" ? FAST_SAFETY_MARGIN : undefined,
     );
     videoKbps = capToSource(Math.max(bitratePlan.videoKbps, 0));
-    useTwoPass = true;
+    useTwoPass = settings.speed === "quality";
     possible = bitratePlan.possible;
     if (!possible) {
       impossibleReason =
@@ -164,7 +216,12 @@ export function resolvePlan(meta: VideoMeta, settings: CompressionSettings): Res
     }
   }
 
-  const height = resolveHeight(settings.resolution, meta.height);
+  const height =
+    settings.resolution === "auto"
+      ? videoKbps != null
+        ? chooseAutoHeight(videoKbps, meta.width, meta.height, targetFps ?? meta.fps)
+        : 0
+      : resolveHeight(settings.resolution, meta.height);
 
   const estimatedSizeBytes =
     crf != null
@@ -188,7 +245,7 @@ export function resolvePlan(meta: VideoMeta, settings: CompressionSettings): Res
   // makes the original an unacceptable substitute for the encode.
   const isContentPreserving =
     trim === null &&
-    settings.resolution === "original" &&
+    height === 0 &&
     settings.fps === "original" &&
     settings.audioMode === "keep";
 

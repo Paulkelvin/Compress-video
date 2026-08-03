@@ -15,12 +15,13 @@ export function calcTargetBitrateKbps(
   targetSizeMB: number,
   durationSec: number,
   audioKbps: number = DEFAULT_AUDIO_KBPS,
+  safetyMargin: number = SAFETY_MARGIN,
 ): TargetBitratePlan {
   if (durationSec <= 0 || targetSizeMB <= 0) {
     return { totalKbps: 0, videoKbps: 0, audioKbps, possible: false };
   }
   const totalKbps = (targetSizeMB * 8192) / durationSec;
-  const safeTotalKbps = totalKbps * (1 - SAFETY_MARGIN);
+  const safeTotalKbps = totalKbps * (1 - safetyMargin);
   const videoKbps = Math.floor(safeTotalKbps - audioKbps);
   return {
     totalKbps: safeTotalKbps,

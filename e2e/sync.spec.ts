@@ -65,6 +65,12 @@ function readKb(text: string): number {
   return value;
 }
 
+/** The quality picker now lives as a dropdown inside the action card. */
+async function selectQuality(page: Page, level: "light" | "balanced" | "maximum") {
+  await page.getByLabel("How to choose the size").selectOption("quality");
+  await page.getByLabel("How hard to squeeze").selectOption(level);
+}
+
 /** Sets the target in MB, which the size field expects once a file is loaded. */
 async function setTargetMb(page: Page, megabytes: number) {
   await page.getByRole("button", { name: "MB", exact: true }).click();
@@ -129,7 +135,7 @@ test.describe("browser video compressor", () => {
     console.log("PROBE:", probeLine);
 
     // Quality mode is single-pass, so this exercises the sync path fastest.
-    await page.getByRole("button", { name: /^Balanced/ }).click();
+    await selectQuality(page, "balanced");
     await page.getByRole("button", { name: /^Compress$/ }).click();
 
     await expect(resultSummary(page)).toBeVisible({ timeout: 240_000 });
@@ -159,7 +165,7 @@ test.describe("browser video compressor", () => {
 
     await expect(page.getByText("No sound in this video")).toBeVisible({ timeout: 120_000 });
 
-    await page.getByRole("button", { name: /^Balanced/ }).click();
+    await selectQuality(page, "balanced");
     await page.getByRole("button", { name: /^Compress$/ }).click();
 
     await expect(resultSummary(page)).toBeVisible({ timeout: 240_000 });
@@ -226,7 +232,7 @@ test.describe("browser video compressor", () => {
     await page.getByRole("slider", { name: "End of the part to keep" }).fill("5");
     await expect(page.getByText(/Keeping 0:0\d/)).toBeVisible();
 
-    await page.getByRole("button", { name: /^Balanced/ }).click();
+    await selectQuality(page, "balanced");
     await page.getByRole("button", { name: /^Compress$/ }).click();
     await expect(resultSummary(page)).toBeVisible({ timeout: 240_000 });
 
@@ -257,7 +263,7 @@ test.describe("browser video compressor", () => {
     ]);
 
     await expect(page.getByText("Length")).toBeVisible({ timeout: 120_000 });
-    await page.getByRole("button", { name: /^Balanced/ }).click();
+    await selectQuality(page, "balanced");
     await page.getByRole("button", { name: /Compress all 2/ }).click();
 
     await expect(page.getByRole("button", { name: /Save all 2 as a zip/ })).toBeVisible({
@@ -290,7 +296,7 @@ test.describe("browser video compressor", () => {
     // Ask for far more room than the file needs.
     await setTargetMb(page, 50);
 
-    await expect(page.getByText(/already small enough/)).toBeVisible();
+    await expect(page.getByText(/already small enough/i)).toBeVisible();
     await expect(page.getByRole("button", { name: "Use it as it is" })).toBeVisible();
     // No invitation to do pointless work.
     await expect(page.getByRole("button", { name: /^Compress$/ })).toHaveCount(0);
@@ -317,7 +323,7 @@ test.describe("browser video compressor", () => {
     const sourceKb = readKb(currentSize);
     expect(sourceKb, `could not read current size from "${currentSize}"`).toBeGreaterThan(0);
 
-    await page.getByRole("button", { name: /^Balanced/ }).click();
+    await selectQuality(page, "balanced");
     await page.getByRole("button", { name: /^Compress$/ }).click();
     await expect(resultSummary(page)).toBeVisible({ timeout: 240_000 });
 
@@ -337,6 +343,53 @@ test.describe("browser video compressor", () => {
         await expect(page.getByText(/given you\s+the original back/)).toBeVisible();
       }
     }
+  });
+
+  test("the compress button is on screen as soon as a video loads", async ({ page }) => {
+    // A phone-sized viewport: the button used to sit below four panels of
+    // settings, so it was off-screen exactly when it was wanted.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+
+    await generateAndDrop(page, "on-screen.webm", {
+      durationSec: 6,
+      width: 640,
+      height: 360,
+      withAudio: true,
+      jitter: false,
+    });
+
+    const compress = page.getByRole("button", { name: /^Compress$/ });
+    await expect(compress).toBeVisible({ timeout: 120_000 });
+
+    const box = await compress.boundingBox();
+    expect(box, "compress button has no box").toBeTruthy();
+    expect(box!.y + box!.height, "compress button is below the fold").toBeLessThanOrEqual(844);
+  });
+
+  test("only one of the two preview players carries audio", async ({ page }) => {
+    await page.goto("/");
+
+    await generateAndDrop(page, "one-audio.webm", {
+      durationSec: 5,
+      width: 320,
+      height: 180,
+      withAudio: true,
+      jitter: false,
+    });
+
+    await expect(page.getByText("Length")).toBeVisible({ timeout: 120_000 });
+    await selectQuality(page, "balanced");
+    await page.getByRole("button", { name: /^Compress$/ }).click();
+    await expect(resultSummary(page)).toBeVisible({ timeout: 240_000 });
+
+    // Two audible players means hearing the same audio twice, a few
+    // milliseconds apart — it sounds like the compression broke the sound.
+    const muted = await page.locator("video").evaluateAll((videos) =>
+      videos.map((v) => (v as HTMLVideoElement).muted),
+    );
+    expect(muted.length).toBe(2);
+    expect(muted.filter((m) => !m).length, "both players are audible").toBe(1);
   });
 
   test("an impossible target size is refused before encoding starts", async ({ page }) => {

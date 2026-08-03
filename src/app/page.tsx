@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { ActionCard } from "@/components/ActionCard";
 import { DropZone } from "@/components/DropZone";
 import { JobRow } from "@/components/JobRow";
 import { ProgressPanel } from "@/components/ProgressPanel";
@@ -153,7 +154,6 @@ export default function Home() {
   }
 
   const showResult = selectedJob?.status === "done" && selectedJob.result;
-  const canCompress = plan?.possible && plan.canReduce && !plan.alreadyFitsTarget;
 
   return (
     <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-8 sm:py-12">
@@ -177,6 +177,20 @@ export default function Home() {
           </ul>
           <DropZone onFiles={(files) => void addFiles(files)} compact disabled={isRunning} />
         </section>
+
+        {/* The one thing to do, kept on screen. Everything below refines it. */}
+        {selectedJob?.meta && !isRunning && (
+          <ActionCard
+            settings={settings}
+            onChange={handleSettingsChange}
+            plan={plan}
+            sourceBytes={selectedJob.file.size}
+            jobCount={jobs.length}
+            isRunning={isRunning}
+            onCompress={handleCompress}
+            onUseOriginal={() => void handleUseOriginal(selectedJob)}
+          />
+        )}
 
         {notice && (
           <p className="rounded-xl border border-[var(--border)] px-4 py-3 text-sm text-[var(--danger)]">
@@ -243,64 +257,6 @@ export default function Home() {
               disabled={isRunning}
             />
 
-            {/* Already small enough: the job is done, so offer the file
-                rather than an encode that would only cost quality. */}
-            {plan?.alreadyFitsTarget && (
-              <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[var(--border)] bg-[var(--surface-muted)] p-4">
-                <p className="text-sm">
-                  <span className="font-semibold">This is already small enough.</span>{" "}
-                  <span className="text-[var(--foreground-muted)]">
-                    At {formatBytes(selectedJob.file.size)} it&apos;s under the{" "}
-                    {formatBytes(plan.targetSizeBytes ?? 0)} you asked for — compressing it again
-                    would only cost quality.
-                  </span>
-                </p>
-                <button
-                  type="button"
-                  onClick={() => void handleUseOriginal(selectedJob)}
-                  className="rounded-xl bg-[var(--accent)] px-5 py-2.5 text-sm font-semibold text-[var(--accent-foreground)] hover:opacity-90"
-                >
-                  Use it as it is
-                </button>
-              </div>
-            )}
-
-            {plan && !plan.possible && (
-              <p className="rounded-xl border border-[var(--warning-border)] bg-[var(--warning-bg)] px-4 py-3 text-sm text-[var(--warning-fg)]">
-                {plan.impossibleReason}
-              </p>
-            )}
-
-            {plan?.possible && !plan.alreadyFitsTarget && !plan.canReduce && (
-              <p
-                data-testid="no-reduction"
-                className="rounded-xl border border-[var(--warning-border)] bg-[var(--warning-bg)] px-4 py-3 text-sm text-[var(--warning-fg)]"
-              >
-                These settings wouldn&apos;t make this file any smaller — it&apos;s already about
-                as compact as this video gets. Trimming it, or dropping the picture size, is what
-                will help.
-              </p>
-            )}
-
-            {canCompress && !isRunning && (
-              <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[var(--border)] bg-[var(--surface-muted)] p-4">
-                <p data-testid="size-estimate" className="text-sm">
-                  <span className="text-[var(--foreground-muted)]">Should come out around </span>
-                  <span className="font-semibold">{formatBytes(plan!.estimatedSizeBytes)}</span>
-                  <span className="text-[var(--foreground-muted)]">
-                    {" "}
-                    — down from {formatBytes(selectedJob.file.size)}
-                  </span>
-                </p>
-                <button
-                  type="button"
-                  onClick={handleCompress}
-                  className="rounded-xl bg-[var(--accent)] px-6 py-2.5 text-sm font-semibold text-[var(--accent-foreground)] hover:opacity-90"
-                >
-                  {jobs.length > 1 ? `Compress all ${jobs.length}` : "Compress"}
-                </button>
-              </div>
-            )}
           </>
         )}
 

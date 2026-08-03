@@ -1,16 +1,12 @@
 "use client";
 
 import { useId } from "react";
-import { TargetSizeField } from "./TargetSizeField";
 import { TrimControl } from "./TrimControl";
-import { formatBytes } from "@/lib/format";
 import type {
   AudioMode,
   CompressionSettings,
   FpsOption,
-  QualityLevel,
   ResolutionOption,
-  SizeUnit,
   VideoCodec,
   VideoMeta,
 } from "@/lib/video/types";
@@ -24,13 +20,8 @@ interface SettingsPanelProps {
   disabled?: boolean;
 }
 
-const QUALITY_OPTIONS: Array<{ value: QualityLevel; label: string; blurb: string }> = [
-  { value: "light", label: "Light", blurb: "Looks the same, a bit smaller" },
-  { value: "balanced", label: "Balanced", blurb: "About half the size" },
-  { value: "maximum", label: "Maximum", blurb: "As small as it goes" },
-];
-
 const RESOLUTION_OPTIONS: Array<{ value: ResolutionOption; label: string }> = [
+  { value: "auto", label: "Automatic (recommended)" },
   { value: "original", label: "Keep original" },
   { value: "1080p", label: "1080p" },
   { value: "720p", label: "720p" },
@@ -53,6 +44,15 @@ const CODEC_OPTIONS: Array<{ value: VideoCodec; label: string }> = [
   { value: "h264", label: "H.264 (works everywhere)" },
   { value: "h265", label: "H.265 / HEVC (smaller, less compatible)" },
   { value: "vp9", label: "VP9 (WebM output)" },
+];
+
+const SPEED_OPTIONS: Array<{
+  value: CompressionSettings["speed"];
+  label: string;
+  blurb: string;
+}> = [
+  { value: "fast", label: "Faster", blurb: "One pass — about half the wait" },
+  { value: "quality", label: "Most accurate size", blurb: "Two passes, lands closer to your number" },
 ];
 
 const PRESET_SPEEDS = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow"];
@@ -140,43 +140,29 @@ export function SettingsPanel({
   const patch = (next: Partial<CompressionSettings>) => onChange({ ...settings, ...next });
   const crfId = useId();
 
-  const handleSizeChange = (bytes: number | null, unit: SizeUnit) => {
-    patch({ mode: "targetSize", targetSizeBytes: bytes, sizeUnit: unit });
-  };
-
   return (
     <div className="space-y-4">
-      {/* The main way in: name a size. */}
-      <Card
-        title="How small does it need to be?"
-        hint={`It's ${formatBytes(meta.sizeBytes)} now. We'll land just under whatever you put here.`}
-        primary
-        active={settings.mode === "targetSize"}
-      >
-        <TargetSizeField
-          valueBytes={settings.targetSizeBytes}
-          unit={settings.sizeUnit}
-          onChange={handleSizeChange}
+      <Card title="Trim">
+        <TrimControl
+          durationSec={meta.durationSec}
+          value={settings.trim}
+          onChange={(trim) => patch({ trim })}
+          estimatedSizeBytes={estimatedSizeBytes}
           disabled={disabled}
         />
       </Card>
 
-      {/* Secondary: no particular number in mind. */}
-      <Card
-        title="No particular size in mind?"
-        hint="Pick how hard to squeeze instead. Quicker, but the size isn't exact."
-        active={settings.mode === "quality"}
-      >
-        <div className="grid gap-2 sm:grid-cols-3">
-          {QUALITY_OPTIONS.map((option) => {
-            const isActive = settings.mode === "quality" && settings.quality === option.value;
+      <Card title="Speed">
+        <div className="grid gap-2 sm:grid-cols-2">
+          {SPEED_OPTIONS.map((option) => {
+            const isActive = settings.speed === option.value;
             return (
               <button
                 key={option.value}
                 type="button"
                 disabled={disabled}
                 aria-pressed={isActive}
-                onClick={() => patch({ mode: "quality", quality: option.value })}
+                onClick={() => patch({ speed: option.value })}
                 className={[
                   "rounded-xl border px-3 py-2 text-left transition-colors disabled:opacity-50",
                   isActive
@@ -197,16 +183,6 @@ export function SettingsPanel({
             );
           })}
         </div>
-      </Card>
-
-      <Card title="Trim">
-        <TrimControl
-          durationSec={meta.durationSec}
-          value={settings.trim}
-          onChange={(trim) => patch({ trim })}
-          estimatedSizeBytes={estimatedSizeBytes}
-          disabled={disabled}
-        />
       </Card>
 
       <Card title="Picture and sound">
