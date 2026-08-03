@@ -153,6 +153,16 @@ met, that trimming applies, that a batch runs sequentially, that a file already
 under target is offered as-is, that the output is never larger than the input,
 and that an impossible target is refused before encoding starts.
 
+To smoke-test a deployment rather than a local build:
+
+```bash
+BASE_URL=https://your-app.vercel.app npx playwright test
+```
+
+Nothing is uploaded — the fixtures are generated inside the browser — so this
+is safe to point at a live site. It needs direct network access: behind an HTTP
+proxy Chromium's connections are reset even where curl and Node succeed.
+
 Set `localStorage.debug = "ffmpeg"` to echo raw ffmpeg output to the console.
 `scripts/debug-run.mjs` drives the whole flow in a real browser and prints
 everything.
