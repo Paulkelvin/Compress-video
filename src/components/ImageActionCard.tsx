@@ -49,6 +49,12 @@ export function ImageActionCard({
       ? suggestUnitFix(settings.targetSizeBytes, settings.sizeUnit, meta.sizeBytes)
       : null;
 
+  // PNG has no quality dial here — oxipng only re-packs, it never
+  // re-quantises — so it can never be aimed at a size. Changing fidelity
+  // does nothing about that; changing the format is the actual fix.
+  const pngBlocksTarget =
+    settings.mode === "targetSize" && !plan?.possible && plan?.format === "png";
+
   return (
     <section className="rounded-2xl border-2 border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_5%,var(--surface))] p-4 sm:p-5">
       <div>
@@ -118,7 +124,24 @@ export function ImageActionCard({
         </select>
       </div>
 
-      {plan && !plan.possible && (
+      {plan && !plan.possible && pngBlocksTarget && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2">
+          <p className="text-sm text-[var(--warning-fg)]">
+            <span className="font-semibold">PNG can&apos;t be aimed at a size.</span> It only gets
+            losslessly re-packed, whatever that comes to — {meta.recommendedFormat.toUpperCase()}{" "}
+            has a quality dial that can.
+          </p>
+          <button
+            type="button"
+            onClick={() => patch({ format: meta.recommendedFormat })}
+            className="rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-semibold text-[var(--accent-foreground)] hover:opacity-90"
+          >
+            Switch to {meta.recommendedFormat.toUpperCase()}
+          </button>
+        </div>
+      )}
+
+      {plan && !plan.possible && !pngBlocksTarget && (
         <p className="mt-3 text-sm text-[var(--warning-fg)]">{plan.impossibleReason}</p>
       )}
 

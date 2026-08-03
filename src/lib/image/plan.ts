@@ -99,8 +99,14 @@ export function resolveImagePlan(meta: ImageMeta, settings: ImageSettings): Reso
   const outWidth = Math.max(1, Math.round(meta.width * scale));
   const outHeight = Math.max(1, Math.round(meta.height * scale));
 
-  // PNG is only ever lossless here; oxipng rewrites it without touching pixels.
-  const losslessRequested = settings.fidelity === "identical" || format === "png";
+  // Two different reasons land on the same "no quality dial" outcome, and a
+  // fix for one does nothing for the other: asking for every pixel identical
+  // is a choice the fidelity control makes; PNG being lossless here — oxipng
+  // only rewrites it, it never re-quantises — is a property of the format
+  // and stays true no matter what fidelity is set to.
+  const trueLosslessRequested = settings.fidelity === "identical";
+  const formatIsLossless = format === "png";
+  const losslessRequested = trueLosslessRequested || formatIsLossless;
 
   let quality: number | null;
   if (losslessRequested) {
@@ -123,7 +129,11 @@ export function resolveImagePlan(meta: ImageMeta, settings: ImageSettings): Reso
     if (!targetSizeBytes || targetSizeBytes <= 0) {
       possible = false;
       impossibleReason = "Enter the size you need and we'll aim just under it.";
-    } else if (losslessRequested) {
+    } else if (formatIsLossless) {
+      possible = false;
+      impossibleReason =
+        "PNG doesn't have a quality dial to trade off, so it can't be aimed at a size — it can only be losslessly re-packed, whatever that comes to. Choose JPEG or WebP above to hit a size, or switch to \"No size in mind\" to just shrink it as much as PNG allows.";
+    } else if (trueLosslessRequested) {
       possible = false;
       impossibleReason =
         "Keeping every pixel identical means the size is whatever it comes to — it can't be aimed at a number. Switch to \"Keep it looking identical\" to hit a size.";

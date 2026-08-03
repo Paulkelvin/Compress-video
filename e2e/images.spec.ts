@@ -176,6 +176,36 @@ test.describe("image compression", () => {
     await expect(page.getByRole("button", { name: /^Compress$/ })).toBeVisible();
   });
 
+  test("a PNG photo blocking an exact size offers to switch format, not a dead end", async ({
+    page,
+  }) => {
+    await page.goto("/");
+
+    // PNG re-packs losslessly here — no quality dial — so it can never hit a
+    // byte target. Default mode is already "Exact size" and default fidelity
+    // is already "Keep it looking identical", so telling the user to switch
+    // fidelity (the old message) asks them to do something they've already
+    // done. This is the "no Compress button after uploading and specifying
+    // KB" report.
+    await generateAndDrop(page, "screenshot.png", {
+      width: 1600,
+      height: 1200,
+      kind: "photo",
+      type: "png",
+    });
+    await expect(page.getByText("How small does it need to be?")).toBeVisible({ timeout: 60_000 });
+
+    await page.getByRole("button", { name: "KB", exact: true }).click();
+    await page.getByRole("spinbutton", { name: /Size you need/ }).fill("300");
+
+    await expect(page.getByRole("button", { name: /^Compress$/ })).toHaveCount(0);
+    const fix = page.getByRole("button", { name: /^Switch to (JPEG|WEBP)$/ });
+    await expect(fix).toBeVisible();
+    await fix.click();
+
+    await expect(page.getByRole("button", { name: /^Compress$/ })).toBeVisible();
+  });
+
   test("an animated GIF is refused rather than flattened", async ({ page }) => {
     await page.goto("/");
 
