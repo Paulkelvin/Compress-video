@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ImageEngine } from "@/lib/image/engine";
 import type { ImageMeta, ImageResult, ImageSettings } from "@/lib/image/types";
-import { CancelledError, CompressorEngine } from "@/lib/video/engine";
+import { CancelledError, CompressorEngine, type EncodeOutput, type ProgressUpdate } from "@/lib/video/engine";
 import { measureDurationFromUrl } from "@/lib/video/measure-duration";
 import { capturePosterFromUrl } from "@/lib/video/thumbnail";
 import type {
@@ -12,6 +12,8 @@ import type {
   EncodeResult,
   VideoMeta,
 } from "@/lib/video/types";
+import { WebCodecsEngine } from "@/lib/video/webcodecs-engine";
+import { canUseWebCodecsPath, isWebCodecsAvailable } from "@/lib/video/webcodecs-support";
 
 export type JobStatus =
   | "probing"
@@ -53,6 +55,7 @@ export function useCompressor() {
   const [isRunning, setIsRunning] = useState(false);
 
   const engineRef = useRef<CompressorEngine | null>(null);
+  const webCodecsEngineRef = useRef<WebCodecsEngine | null>(null);
   const imageEngineRef = useRef<ImageEngine | null>(null);
   // Object URLs are revoked on unmount; a ref keeps the cleanup effect from
   // re-running (and revoking live URLs) every time the job list changes.
@@ -73,6 +76,38 @@ export function useCompressor() {
     return imageEngineRef.current;
   }, []);
 
+  const getWebCodecsEngine = useCallback((): WebCodecsEngine => {
+    webCodecsEngineRef.current ??= new WebCodecsEngine();
+    return webCodecsEngineRef.current;
+  }, []);
+
+  /**
+   * Hardware-accelerated fast path, when eligible (see webcodecs-support.ts).
+   * Anything mediabunny can't do for this specific file at runtime —
+   * unsupported source codec, no hardware encoder on this device — is caught
+   * here and falls back to the ffmpeg.wasm path, same as if WebCodecs had
+   * never been eligible for it.
+   */
+  const compressVideo = useCallback(
+    async (
+      file: File,
+      meta: VideoMeta,
+      settings: CompressionSettings,
+      onProgress: (update: ProgressUpdate) => void,
+    ): Promise<EncodeOutput> => {
+      if (isWebCodecsAvailable() && canUseWebCodecsPath(settings)) {
+        try {
+          return await getWebCodecsEngine().compress(file, meta, settings, onProgress);
+        } catch (error) {
+          if (error instanceof CancelledError) throw error;
+          console.warn(`[webcodecs] falling back to ffmpeg.wasm for ${file.name}:`, error);
+        }
+      }
+      return getEngine().compress(file, meta, settings, onProgress);
+    },
+    [getEngine, getWebCodecsEngine],
+  );
+
   const trackUrl = useCallback((url: string) => {
     objectUrlsRef.current.add(url);
     return url;
@@ -83,6 +118,8 @@ export function useCompressor() {
     return () => {
       engineRef.current?.destroy();
       engineRef.current = null;
+      webCodecsEngineRef.current?.destroy();
+      webCodecsEngineRef.current = null;
       imageEngineRef.current?.destroy();
       imageEngineRef.current = null;
       urls.forEach((url) => URL.revokeObjectURL(url));
@@ -247,7 +284,7 @@ export function useCompressor() {
           }
 
           if (!job.meta) continue;
-          const output = await getEngine().compress(job.file, job.meta, settings, (update) => {
+          const output = await compressVideo(job.file, job.meta, settings, (update) => {
             updateJob(job.id, {
               progress: {
                 phase: update.phase,
@@ -296,16 +333,18 @@ export function useCompressor() {
       );
       setIsRunning(false);
     },
-    [jobs, getEngine, getImageEngine, trackUrl, updateJob],
+    [jobs, compressVideo, getImageEngine, trackUrl, updateJob],
   );
 
   const cancel = useCallback(() => {
     cancelledRef.current = true;
     engineRef.current?.cancel();
+    webCodecsEngineRef.current?.cancel();
     imageEngineRef.current?.cancel();
     imageEngineRef.current = null;
     // The engine's core worker is gone; the next run builds a fresh one.
     engineRef.current = null;
+    webCodecsEngineRef.current = null;
     setJobs((current) =>
       current.map((job) =>
         job.status === "running" || job.status === "queued"

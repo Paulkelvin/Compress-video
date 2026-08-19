@@ -23,6 +23,7 @@
     "@jsquash/png": "^3.1.1",
     "@jsquash/resize": "^2.1.1",
     "@jsquash/webp": "^1.5.0",
+    "mediabunny": "^1.55.1",
     "next": "16.2.12",
     "react": "19.2.4",
     "react-dom": "19.2.4"
