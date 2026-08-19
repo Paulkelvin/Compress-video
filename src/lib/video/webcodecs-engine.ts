@@ -107,7 +107,11 @@ export class WebCodecsEngine {
       trim: plan.trim ? { start: plan.trim.startSec, end: plan.trim.endSec } : undefined,
       video: {
         codec: "avc",
-        quality: new Quality({ bitrate: videoKbps * 1000 }),
+        // Variable, not constant: a fixed bitrate wastes bits on easy scenes
+        // and starves complex ones, unlike the ffmpeg path's VBV-constrained
+        // VBR (-maxrate/-bufsize). Without this, mediabunny's default would
+        // quietly make the fast path look worse per byte than ffmpeg.wasm.
+        quality: new Quality({ bitrate: videoKbps * 1000, bitrateMode: "variable" }),
         height: plan.height > 0 ? plan.height : undefined,
         frameRate: plan.forceCfr ? (plan.targetFps ?? undefined) : undefined,
       },
@@ -115,7 +119,11 @@ export class WebCodecsEngine {
         audioAction === "remove"
           ? { discard: true }
           : audioAction === "reencode"
-            ? { codec: "aac", quality: new Quality({ bitrate: audioKbps * 1000 }), forceTranscode: true }
+            ? {
+                codec: "aac",
+                quality: new Quality({ bitrate: audioKbps * 1000, bitrateMode: "variable" }),
+                forceTranscode: true,
+              }
             : {},
       showWarnings: false,
     });
